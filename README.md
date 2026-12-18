@@ -1,0 +1,38 @@
+# Replay Cut
+
+Switch between two phone recordings without losing your place. Replay Cut finds where the recordings overlap by comparing their audio. Clips you choose are processed locally in your browser.
+
+## Try it
+
+Requires Node.js 22.12+ (or Node 20.19+) and npm. FFmpeg is only needed to fetch and trim the demo. Use a browser that can play your clips and decode their audio; Chrome with H.264/AAC MP4 is the tested combination.
+
+```sh
+npm ci
+npm run demo   # downloads two excerpts; requires ffmpeg
+npm run dev
+```
+
+Open the address Vite prints and click **Load demo**. Press **Play**, click either angle (or press **1** / **2**), and drag the timeline to revisit the same moment. For your own footage, choose one file for each angle. Start both phones before a clear shared sound such as a clap, and keep the clips under a minute.
+
+The demo uses two different phone recordings from the [Jiku Mobile Video Dataset](https://traces.cs.umass.edu/docs/traces/multimedia/#the-jiku-mobile-video-dataset), by Mukesh Saini, Seshadri Padmanabha Venkatagiri, Wei Tsang Ooi, and Mun Choon Chan ([paper](https://doi.org/10.1145/2483977.2483990)). The fetch script trims and re-encodes 19-second excerpts from `GT_090912_0_1347194274656.mp4` and `GT_090912_3_1347194222172.mp4`. The footage is fetched from the dataset host rather than redistributed in this Git repo.
+
+## How it works
+
+1. **Make comparable audio.** Web Audio decodes both tracks at 8 kHz, and the player mixes each down to mono. A worker uses a 64 ms Hann window every 10 ms and groups FFT magnitudes into six frequency bands. The result describes how loud bass, midrange, and higher frequencies are over time without depending on waveform phase.
+2. **Find the best shift.** For each possible lag with sufficient overlap, the worker computes normalized correlation per band and averages the results. It favors matches supported by a longer overlap and rejects weak matches and competing peaks. The manual offset remains available when the audio is missing or ambiguous. The 10 ms search interval is algorithm resolution; it isn't a guarantee of frame-accurate alignment.
+3. **Play both recordings on one clock.** An offset of `-2.54` means Angle 2 started about 2.54 seconds before Angle 1, so Angle 2's playback position is `Angle 1 time + 2.54`. The player shows only the shared interval. Both videos play together, Angle 1 supplies the audio, and changing angles changes which video is visible. The player corrects differences in the browsers' playback positions relative to that fixed offset.
+
+### What other tools do
+
+- [Final Cut Pro](https://support.apple.com/guide/final-cut-pro/multicam-editing-workflow-ver10e087fd/mac) assembles source angles into a multicam clip and switches the view in real time. Replay Cut uses the same shared-timeline idea with two browser video elements.
+- [align-videos-by-sound](https://github.com/align-videos-by-sound/align-videos-by-sound) uses FFmpeg and SciPy to estimate offsets from recordings of the same event and can build an HTML5 player.
+- [ActionCheese Sync](https://github.com/dev-actioncheese/actioncheese-sync#how-it-works) correlates frequency-band onsets, penalizes short overlaps, and refines the match using GCC-PHAT. Replay Cut uses a simpler frequency-band magnitude comparison and a fixed offset, scoped to two short clips.
+
+### Limitations
+
+Auto-sync supports clips up to 60 seconds and 150 MB each. Music with repeated beats, echoes, or cameras far apart can make the audio match ambiguous or shift it slightly away from visual alignment. There is no recording-clock drift estimation or video export in this first version.
+
+```sh
+npm test       # known positive/negative offsets, unmatched audio, shared range
+npm run build  # production site in dist/
+```

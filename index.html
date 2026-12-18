@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#17212c" />
+    <title>Replay Cut — Two angles, one replay</title>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand"><span aria-hidden="true">◩</span> Replay Cut</div>
+        <button id="demo" type="button">Load demo</button>
+      </header>
+
+      <div class="intro">
+        <h1>Two angles.<br />One replay.</h1>
+        <p>Line up two recordings by sound. Switch cameras without losing your place.</p>
+      </div>
+
+      <section class="editor" aria-label="Replay editor">
+        <div class="viewer">
+          <div class="screen" data-angle="0">
+            <div class="empty" id="empty">Load the demo or choose two clips of the same moment.</div>
+            <video id="video-a" preload="auto" playsinline aria-hidden="true"></video>
+            <video id="video-b" preload="auto" playsinline muted aria-hidden="true"></video>
+            <span id="view-label" class="view-label" hidden>Angle 1</span>
+          </div>
+          <div class="transport">
+            <button id="play" type="button" disabled>Play</button>
+            <input id="timeline" aria-label="Replay position in seconds" type="range" min="0" max="1" step="0.01" value="0" disabled />
+            <span id="time" class="time">0:00.0 / 0:00.0</span>
+            <button id="sound" type="button" aria-pressed="false" disabled>Mute</button>
+          </div>
+        </div>
+
+        <aside aria-label="Camera controls">
+          <div class="aside-heading">
+            <h2>Camera angles</h2>
+            <span>Click to switch</span>
+          </div>
+          <div class="angle" data-index="0">
+            <button type="button" class="cut" aria-pressed="true" disabled>
+              <canvas width="144" height="81" aria-hidden="true"></canvas>
+              <span class="angle-copy"><strong>Angle 1</strong><span class="clip-name">No clip</span></span>
+              <kbd>1</kbd>
+            </button>
+            <label class="file">Choose clip<input type="file" accept="video/*,.mov,.mp4,.webm" aria-label="Choose clip for angle 1" /></label>
+          </div>
+          <div class="angle" data-index="1">
+            <button type="button" class="cut" aria-pressed="false" disabled>
+              <canvas width="144" height="81" aria-hidden="true"></canvas>
+              <span class="angle-copy"><strong>Angle 2</strong><span class="clip-name">No clip</span></span>
+              <kbd>2</kbd>
+            </button>
+            <label class="file">Choose clip<input type="file" accept="video/*,.mov,.mp4,.webm" aria-label="Choose clip for angle 2" /></label>
+          </div>
+
+          <div class="sync-controls">
+            <p id="status" role="status">Add two clips to sync by sound.</p>
+            <div class="sync-actions">
+              <button id="sync" type="button" disabled>Auto-sync</button>
+              <label for="offset">Angle 2 offset (s)</label>
+              <input id="offset" type="number" step="0.01" value="0.00" disabled />
+            </div>
+          </div>
+        </aside>
+      </section>
+
+      <footer><span>Clips stay on this device.</span><span><kbd>Space</kbd> Play / pause <kbd>1</kbd> <kbd>2</kbd> Choose angle</span></footer>
+      <p id="credit" class="credit" hidden>Demo footage: <a href="https://traces.cs.umass.edu/docs/traces/multimedia/#the-jiku-mobile-video-dataset">Jiku Mobile Video Dataset</a>.</p>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
