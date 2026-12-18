@@ -20,9 +20,9 @@ header { height: 70px; border-bottom: 1px solid var(--line); }
 .intro { display: flex; align-items: end; gap: 32px; margin: 37px 0 26px; }
 h1 { margin: 0; font-size: clamp(2.8rem, 7vw, 5.45rem); line-height: .9; letter-spacing: -.075em; }
 .intro p { max-width: 32ch; color: var(--quiet); margin: 0 0 3px; line-height: 1.55; }
-.editor { display: grid; grid-template-columns: minmax(0, 1fr) 310px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-.viewer { min-width: 0; }
-.screen { aspect-ratio: 16 / 9; max-height: max(300px, 100svh - 360px); position: relative; background: #0d151f; overflow: hidden; display: grid; place-items: center; }
+.editor { display: grid; grid-template-columns: minmax(0, 1fr) 310px; grid-template-areas: 'viewer controls' 'edit controls'; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.viewer { grid-area: viewer; min-width: 0; }
+.screen { width: 100%; aspect-ratio: 16 / 9; max-height: max(300px, 100svh - 360px); position: relative; background: #0d151f; overflow: hidden; display: grid; place-items: center; }
 .empty { padding: 24px; color: var(--quiet); text-align: center; }
 video { width: 100%; height: 100%; object-fit: contain; position: absolute; inset: 0; opacity: 0; pointer-events: none; }
 .screen[data-ready='true'][data-angle='0'] #video-a,
@@ -32,11 +32,11 @@ video { width: 100%; height: 100%; object-fit: contain; position: absolute; inse
 .time { font-size: .82rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #timeline { min-width: 0; flex: 1; accent-color: var(--signal); cursor: pointer; }
 button, .file, input[type='number'] { font: inherit; }
-button, .file { color: inherit; background: #283747; border: 1px solid var(--line); border-radius: 5px; padding: 7px 11px; cursor: pointer; font-weight: 700; }
-button:not(:disabled):hover, .file:hover { border-color: var(--signal); }
+button, .file, .download { color: inherit; background: #283747; border: 1px solid var(--line); border-radius: 5px; padding: 7px 11px; cursor: pointer; font-weight: 700; }
+button:not(:disabled):hover, .file:hover, .download:hover { border-color: var(--signal); }
 button:disabled { opacity: .55; cursor: default; }
 :focus-visible, .file:focus-within { outline: 2px solid var(--signal); outline-offset: 3px; }
-aside { min-width: 0; padding: 17px; border-left: 1px solid var(--line); }
+aside { grid-area: controls; min-width: 0; padding: 17px; border-left: 1px solid var(--line); }
 .aside-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
 .aside-heading h2 { font-size: 1rem; margin: 0; }
 .aside-heading span, .clip-name, .file, .sync-actions label, footer, .credit { color: var(--quiet); font-size: .8rem; }
@@ -59,9 +59,19 @@ footer { padding: 15px 0; }
 footer kbd { margin-right: 3px; }
 .credit { margin: 0 0 20px; }
 .credit a { color: inherit; }
+.edit-panel { grid-area: edit; border-top: 1px solid var(--line); padding: 14px; }
+.edit-heading { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+.edit-heading h2 { margin: 0; font-size: 1rem; }
+.edit-heading span, .edit-panel p { color: var(--quiet); font-size: .82rem; }
+.edit-actions { display: flex; flex-wrap: wrap; gap: 7px; font-size: .85rem; }
+.edit-actions button[aria-pressed='true'], .download { color: #17212c; background: var(--signal); border-color: var(--signal); }
+.download { text-decoration: underline; text-underline-offset: 2px; }
+.edit-panel p { margin: 9px 0 0; }
+#cut-list { display: flex; flex-wrap: wrap; gap: 6px; max-height: 7rem; overflow: auto; margin: 10px 0 0; padding: 3px; list-style: none; }
+#cut-list button { background: transparent; color: var(--quiet); font-size: .78rem; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 830px) {
-  .editor { grid-template-columns: 1fr; }
+  .editor { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'viewer' 'controls' 'edit'; }
   aside { border-left: 0; border-top: 1px solid var(--line); }
 }
 

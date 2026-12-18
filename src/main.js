@@ -1,5 +1,6 @@
 import './style.css';
 import { SAMPLE_RATE, sharedRange } from './sync.js';
+import { angleAt, insertCut } from './cuts.js';
 
 const get = selector => document.querySelector(selector);
 const a = get('#video-a');
@@ -17,6 +18,15 @@ const status = get('#status');
 const sync = get('#sync');
 const demo = get('#demo');
 const credit = get('#credit');
+const record = get('#record');
+const preview = get('#preview');
+const undo = get('#undo');
+const exportButton = get('#export');
+const download = get('#download');
+const cutList = get('#cut-list');
+const cutCount = get('#cut-count');
+const editHint = get('#edit-hint');
+const exportStatus = get('#export-status');
 const sources = [null, null];
 const videos = [a, b];
 const maxAutoDuration = 60;
@@ -26,9 +36,17 @@ let range = { start: 0, end: 0 };
 let operation = null;
 let frame = 0;
 let playback = 0;
+let cuts = [];
+let history = [];
+let recording = false;
+let previewing = false;
+let exportJob = null;
 
 const clipsReady = () => sources.every(source => source?.ready);
 const hasOverlap = () => clipsReady() && range.end - range.start >= 0.05;
+const replayDuration = () => hasOverlap() ? range.end - range.start : 0;
+const replayPosition = () => Math.max(0, Math.min(replayDuration(), a.currentTime - range.start));
+const exportLimit = 60;
 
 function formatTime(seconds) {
   const tenths = Math.round(Math.max(0, seconds) * 10);
@@ -36,17 +54,116 @@ function formatTime(seconds) {
 }
 
 function refreshTime() {
-  const duration = hasOverlap() ? range.end - range.start : 0;
-  const position = Math.max(0, Math.min(duration, a.currentTime - range.start));
+  const duration = replayDuration();
+  const position = replayPosition();
   timeline.value = position;
   time.textContent = `${formatTime(position)} / ${formatTime(duration)}`;
+  if (previewing) showAngle(angleAt(cuts, position));
+}
+
+function showAngle(index) {
+  if (Number(screen.dataset.angle) === index) return;
+  screen.dataset.angle = index;
+  viewLabel.textContent = `Angle ${index + 1}`;
+  angles.forEach((angle, i) => angle.querySelector('.cut').setAttribute('aria-pressed', i === index));
 }
 
 function chooseAngle(index) {
   if (!hasOverlap()) return;
-  screen.dataset.angle = index;
-  viewLabel.textContent = `Angle ${index + 1}`;
-  angles.forEach((angle, i) => angle.querySelector('.cut').setAttribute('aria-pressed', i === index));
+  if (recording) {
+    const position = Math.round(replayPosition() * 1000) / 1000;
+    if (position < replayDuration() - 1 / 30) {
+      const updated = insertCut(cuts, position, index);
+      if (updated !== cuts) {
+        history.push(cuts);
+        cuts = updated;
+        clearDownload();
+        renderCuts();
+      }
+    }
+  } else {
+    previewing = false;
+  }
+  showAngle(index);
+  refreshEdit();
+}
+
+function announceExport(message) {
+  exportStatus.hidden = !message;
+  exportStatus.textContent = message;
+}
+
+function clearDownload() {
+  if (download.hasAttribute('href')) URL.revokeObjectURL(download.href);
+  download.removeAttribute('href');
+  download.hidden = true;
+  if (!exportJob) announceExport('');
+}
+
+function refreshEdit() {
+  const ready = hasOverlap() && !operation && !exportJob;
+  record.disabled = !ready;
+  preview.disabled = !ready || !cuts.length || recording;
+  undo.disabled = !ready || !history.length;
+  exportButton.disabled = !exportJob && (!ready || replayDuration() > exportLimit || recording);
+  exportButton.textContent = exportJob ? 'Cancel export' : 'Export MP4';
+  record.textContent = recording ? 'Stop recording' : 'Record cuts';
+  record.setAttribute('aria-pressed', recording);
+  preview.setAttribute('aria-pressed', previewing);
+  editHint.textContent = recording ? 'Choose an angle or press 1 or 2 to save a switch here.'
+    : replayDuration() > exportLimit ? 'MP4 export supports up to 60 seconds of shared playback.'
+    : previewing ? 'Previewing the saved edit. Angle 1 supplies the audio.'
+    : cuts.length ? 'Preview your edit or export it with audio from Angle 1.'
+    : 'Record your angle switches to make a replay you can share.';
+}
+
+function renderCuts() {
+  const visible = cuts.filter(cut => cut.time < replayDuration());
+  cutCount.textContent = `${visible.length} ${visible.length === 1 ? 'switch' : 'switches'}`;
+  cutList.hidden = !visible.length;
+  cutList.replaceChildren(...visible.map(({ time, angle }) => {
+    const item = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = `${formatTime(time)} · Angle ${angle + 1}`;
+    button.addEventListener('click', () => {
+      previewing = true;
+      seek(range.start + time);
+      showAngle(angle);
+      refreshEdit();
+    });
+    item.append(button);
+    return item;
+  }));
+}
+
+async function startExport() {
+  if (exportJob) {
+    exportJob.abort();
+    return;
+  }
+  stop();
+  clearDownload();
+  const job = new AbortController();
+  exportJob = job;
+  const { signal } = job;
+  refreshEdit();
+  announceExport('Preparing MP4…');
+  try {
+    const { exportReplay } = await import('./export.js');
+    const result = await exportReplay({ sources: [...sources], offset, range, cuts, signal,
+      onProgress: progress => announceExport(`Rendering MP4… ${Math.round(progress * 100)}%`),
+    });
+    signal.throwIfAborted();
+    download.href = URL.createObjectURL(result);
+    download.hidden = false;
+    announceExport('MP4 ready to download.');
+  } catch (error) {
+    announceExport(signal.aborted ? 'Export canceled.' : `Could not export: ${error.message}`);
+  } finally {
+    exportJob = null;
+    refreshEdit();
+  }
 }
 
 function stop() {
@@ -77,11 +194,18 @@ function refresh() {
   viewLabel.hidden = !available;
   empty.textContent = ready ? 'Adjust the offset so the clips overlap.' : 'Load the demo or choose two clips of the same moment.';
   angles.forEach(angle => { angle.querySelector('.cut').disabled = !available; });
+  renderCuts();
+  refreshEdit();
   refreshTime();
 }
 
 function applyOffset(nextOffset) {
   stop();
+  recording = false;
+  if (offset !== nextOffset) {
+    exportJob?.abort();
+    clearDownload();
+  }
   offset = nextOffset;
   offsetInput.value = offset.toFixed(2);
   range = sharedRange(a.duration, b.duration, offset);
@@ -92,6 +216,8 @@ function applyOffset(nextOffset) {
 function finishIfAtEnd() {
   if (hasOverlap() && (a.currentTime >= range.end - 0.015 || a.ended)) {
     stop();
+    recording = false;
+    refreshEdit();
     seek(range.end);
     return true;
   }
@@ -149,6 +275,11 @@ function cancelSync() {
 function setSource(index, { name, url, file }) {
   stop();
   cancelSync();
+  exportJob?.abort();
+  clearDownload();
+  cuts = [];
+  history = [];
+  recording = previewing = false;
   const video = videos[index];
   const previous = sources[index];
   previous?.controller.abort();
@@ -169,6 +300,8 @@ function setSource(index, { name, url, file }) {
     source.error = message;
     stop();
     cancelSync();
+    exportJob?.abort();
+    clearDownload();
     refresh();
     status.textContent = message;
   }
@@ -181,7 +314,7 @@ function setSource(index, { name, url, file }) {
     source.ready = true;
     if (clipsReady()) {
       applyOffset(0);
-      chooseAngle(0);
+      showAngle(0);
       align();
     } else {
       refresh();
@@ -246,6 +379,7 @@ async function align() {
   }
 
   stop();
+  recording = false;
   const current = new AbortController();
   operation = current;
   const { signal } = current;
@@ -289,6 +423,26 @@ demo.addEventListener('click', () => {
 });
 sync.addEventListener('click', align);
 play.addEventListener('click', togglePlay);
+record.addEventListener('click', () => {
+  recording = !recording;
+  previewing = true;
+  refreshTime();
+  refreshEdit();
+});
+preview.addEventListener('click', () => {
+  previewing = !previewing;
+  refreshTime();
+  refreshEdit();
+});
+undo.addEventListener('click', () => {
+  cuts = history.pop();
+  clearDownload();
+  previewing = true;
+  refreshTime();
+  renderCuts();
+  refreshEdit();
+});
+exportButton.addEventListener('click', startExport);
 a.addEventListener('ended', finishIfAtEnd);
 a.addEventListener('timeupdate', () => {
   if (!a.paused && !a.seeking) finishIfAtEnd();

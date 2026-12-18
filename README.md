@@ -14,6 +14,8 @@ npm run dev
 
 Open the address Vite prints and click **Load demo**. Press **Play**, click either angle (or press **1** / **2**), and drag the timeline to revisit the same moment. For your own footage, choose one file for each angle. Start both phones before a clear shared sound such as a clap, and keep the clips under a minute.
 
+To make a shareable replay, click **Record cuts** and switch angles as you play or scrub. Click a saved switch to jump to it, or **Undo** to revert the last edit. **Stop recording** leaves the cut ready to preview. Choose **Export MP4**, then **Download MP4**. The export is a local 720p, 30 fps render of the shared timeline, with Angle 1 audio throughout. Cuts are kept for the current pair until you replace a clip or leave the page.
+
 The demo uses two different phone recordings from the [Jiku Mobile Video Dataset](https://traces.cs.umass.edu/docs/traces/multimedia/#the-jiku-mobile-video-dataset), by Mukesh Saini, Seshadri Padmanabha Venkatagiri, Wei Tsang Ooi, and Mun Choon Chan ([paper](https://doi.org/10.1145/2483977.2483990)). The fetch script trims and re-encodes 19-second excerpts from `GT_090912_0_1347194274656.mp4` and `GT_090912_3_1347194222172.mp4`. The footage is fetched from the dataset host rather than redistributed in this Git repo.
 
 ## How it works
@@ -31,10 +33,10 @@ The demo uses two different phone recordings from the [Jiku Mobile Video Dataset
 
 ### Limitations
 
-Auto-sync supports clips up to 60 seconds and 150 MB each. Music with repeated beats, echoes, or cameras far apart can make the audio match ambiguous or shift it slightly away from visual alignment. There is no recording-clock drift estimation or video export in this first version.
+Auto-sync supports clips up to 60 seconds and 150 MB each. Music with repeated beats, echoes, or cameras far apart can make the audio match ambiguous or shift it slightly away from visual alignment. There is no recording-clock drift estimation. MP4 export supports up to 60 seconds of shared playback and requires a browser and OS that can encode H.264 and, when Angle 1 has audio, AAC. The download is tested in Chromium on macOS.
 
 ```sh
-npm test                       # known offsets, ambiguous audio, shared range
+npm test                       # audio matching, shared range, cut timing
 npm run demo                   # browser suite uses the two demo excerpts
 npx playwright install chromium firefox webkit
 npm run test:e2e                # builds and tests the production site

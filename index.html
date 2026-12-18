@@ -65,6 +65,22 @@
             </div>
           </div>
         </aside>
+        <section class="edit-panel" aria-labelledby="edit-title">
+          <div class="edit-heading">
+            <h2 id="edit-title">Your cut</h2>
+            <span id="cut-count">0 switches</span>
+          </div>
+          <div class="edit-actions">
+            <button id="record" type="button" aria-pressed="false" disabled>Record cuts</button>
+            <button id="preview" type="button" aria-pressed="false" disabled>Preview edit</button>
+            <button id="undo" type="button" disabled>Undo</button>
+            <button id="export" type="button" disabled>Export MP4</button>
+            <a class="download" id="download" download="replay-cut.mp4" hidden>Download MP4</a>
+          </div>
+          <ol id="cut-list" aria-label="Saved camera switches" hidden></ol>
+          <p id="edit-hint">Record your angle switches to make a replay you can share.</p>
+          <p id="export-status" role="status" aria-label="Export status" hidden></p>
+        </section>
       </section>
 
       <footer><span>Clips stay on this device.</span><span><kbd>Space</kbd> Play / pause <kbd>1</kbd> <kbd>2</kbd> Choose angle</span></footer>
