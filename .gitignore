@@ -3,3 +3,5 @@ dist/
 public/demo/*.mp4
 public/demo/.download.*/
 .DS_Store
+playwright-report/
+test-results/

@@ -10,7 +10,8 @@ const BAND_EDGES = [90, 180, 360, 720, 1440, 2880, 4001]
 // Compare volume patterns in several bands rather than signed waveforms, which
 // are sensitive to phase changes between camera microphones.
 function envelopes(samples) {
-  const frames = Math.floor(samples.length / HOP);
+  // Zero padding makes unrelated steady tones look alike at the clip edges.
+  const frames = Math.max(0, Math.floor((samples.length - WINDOW_SIZE) / HOP) + 1);
   const bands = BAND_EDGES.slice(1).map(() => new Float32Array(frames));
   const fft = new FFT(WINDOW_SIZE);
   const window = Float32Array.from({ length: WINDOW_SIZE }, (_, i) =>
@@ -19,9 +20,9 @@ function envelopes(samples) {
   const spectrum = fft.createComplexArray();
 
   for (let frame = 0; frame < frames; frame++) {
-    const start = frame * HOP - WINDOW_SIZE / 2;
+    const start = frame * HOP;
     for (let i = 0; i < WINDOW_SIZE; i++) {
-      frameSamples[i] = (samples[start + i] ?? 0) * window[i];
+      frameSamples[i] = samples[start + i] * window[i];
     }
     fft.realTransform(spectrum, frameSamples);
     for (let band = 0; band < bands.length; band++) {
@@ -79,12 +80,14 @@ export function findOffset(first, second) {
     candidates.push({ lag, correlation, score: correlation * Math.sqrt(overlap) });
   }
 
-  candidates.sort((a, b) => b.score - a.score);
-  const best = candidates[0];
+  const peaks = candidates.filter(({ score }, i) =>
+    score >= (candidates[i - 1]?.score ?? -Infinity) && score > (candidates[i + 1]?.score ?? -Infinity));
+  peaks.sort((a, b) => b.score - a.score);
+  const best = peaks[0];
   if (!best) return { offset: 0, matched: false };
 
-  const alternative = candidates.find(candidate => Math.abs(candidate.lag - best.lag) > 45);
-  const matched = best.correlation >= 0.30 && (!alternative || best.score > alternative.score * 1.15);
+  const alternative = peaks.find(candidate => Math.abs(candidate.lag - best.lag) > 15);
+  const matched = best.correlation >= 0.30 && (!alternative || best.score > alternative.score * 1.10);
   return { offset: best.lag / FRAME_RATE, matched };
 }
 

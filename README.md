@@ -4,7 +4,7 @@ Switch between two phone recordings without losing your place. Replay Cut finds 
 
 ## Try it
 
-Requires Node.js 22.12+ (or Node 20.19+) and npm. FFmpeg is only needed to fetch and trim the demo. Use a browser that can play your clips and decode their audio; Chrome with H.264/AAC MP4 is the tested combination.
+Requires Node.js 22.12+ (or Node 20.19+) and npm. FFmpeg is needed to prepare the demo and browser test fixtures. Use a browser that can play your clips and decode their audio; H.264/AAC MP4 is tested in Chromium, Firefox, and mobile-emulated WebKit on macOS.
 
 ```sh
 npm ci
@@ -24,7 +24,8 @@ The demo uses two different phone recordings from the [Jiku Mobile Video Dataset
 
 ### What other tools do
 
-- [Final Cut Pro](https://support.apple.com/guide/final-cut-pro/multicam-editing-workflow-ver10e087fd/mac) assembles source angles into a multicam clip and switches the view in real time. Replay Cut uses the same shared-timeline idea with two browser video elements.
+- [Final Cut Pro](https://support.apple.com/guide/final-cut-pro/create-multicam-clips-ver23c764f1/mac) can align by audio, timecode, or markers. [Video-only angle cuts](https://support.apple.com/guide/final-cut-pro/cut-and-switch-camera-angles-ver23c76c9c/mac) preserve the master audio. Replay Cut uses a shared timeline with two browser video elements.
+- [Kdenlive](https://docs.kdenlive.org/en/cutting_and_assembling/editing.html#multicam-tool) records angle selections as cuts that can be edited and [rendered](https://docs.kdenlive.org/en/exporting/render.html). Recording the switches and exporting a local MP4 would let Replay Cut create a clip users can share.
 - [align-videos-by-sound](https://github.com/align-videos-by-sound/align-videos-by-sound) uses FFmpeg and SciPy to estimate offsets from recordings of the same event and can build an HTML5 player.
 - [ActionCheese Sync](https://github.com/dev-actioncheese/actioncheese-sync#how-it-works) correlates frequency-band onsets, penalizes short overlaps, and refines the match using GCC-PHAT. Replay Cut uses a simpler frequency-band magnitude comparison and a fixed offset, scoped to two short clips.
 
@@ -33,6 +34,9 @@ The demo uses two different phone recordings from the [Jiku Mobile Video Dataset
 Auto-sync supports clips up to 60 seconds and 150 MB each. Music with repeated beats, echoes, or cameras far apart can make the audio match ambiguous or shift it slightly away from visual alignment. There is no recording-clock drift estimation or video export in this first version.
 
 ```sh
-npm test       # known positive/negative offsets, unmatched audio, shared range
-npm run build  # production site in dist/
+npm test                       # known offsets, ambiguous audio, shared range
+npm run demo                   # browser suite uses the two demo excerpts
+npx playwright install chromium firefox webkit
+npm run test:e2e                # builds and tests the production site
+npm run build                   # production site in dist/
 ```

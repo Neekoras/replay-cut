@@ -34,6 +34,21 @@ test('does not accept silence or unrelated sound', () => {
   assert.equal(findOffset(sound, makeTrack(156)).matched, false);
 });
 
+test('does not mistake the edges of unrelated steady tones for a match', () => {
+  const tone = frequency => Float32Array.from({ length: 5 * SAMPLE_RATE }, (_, i) =>
+    Math.sin(2 * Math.PI * frequency * i / SAMPLE_RATE));
+  assert.equal(findOffset(tone(440), tone(1000)).matched, false);
+});
+
+test('rejects regularly repeating beats that have multiple plausible shifts', () => {
+  const clicks = start => {
+    const samples = new Float32Array(2 * SAMPLE_RATE);
+    for (let i = start; i < samples.length; i += 2480) samples.fill(1, i, i + 32);
+    return samples;
+  };
+  assert.equal(findOffset(clicks(800), clicks(1280)).matched, false);
+});
+
 test('finds the common timeline for earlier, later, and disjoint clips', () => {
   assert.deepEqual(sharedRange(20, 12, 3), { start: 3, end: 15 });
   assert.deepEqual(sharedRange(20, 12, -3), { start: 0, end: 9 });

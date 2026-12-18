@@ -89,12 +89,17 @@ function applyOffset(nextOffset) {
   seek(range.start);
 }
 
-function tick() {
-  if (a.currentTime >= range.end - 0.015 || a.ended || b.ended) {
+function finishIfAtEnd() {
+  if (hasOverlap() && (a.currentTime >= range.end - 0.015 || a.ended)) {
     stop();
     seek(range.end);
-    return;
+    return true;
   }
+  return false;
+}
+
+function tick() {
+  if (finishIfAtEnd()) return;
 
   if (!a.seeking && !b.seeking) {
     const target = a.currentTime - offset;
@@ -159,9 +164,18 @@ function setSource(index, { name, url, file }) {
   status.textContent = `Loading angle ${index + 1}…`;
   refresh();
 
+  function rejectSource(message) {
+    source.ready = false;
+    source.error = message;
+    stop();
+    cancelSync();
+    refresh();
+    status.textContent = message;
+  }
+
   video.addEventListener('loadedmetadata', () => {
     if (!Number.isFinite(video.duration) || !video.videoWidth) {
-      status.textContent = `Angle ${index + 1} needs a playable video file with a known duration.`;
+      rejectSource(`Angle ${index + 1} needs a playable video file with a known duration.`);
       return;
     }
     source.ready = true;
@@ -171,20 +185,17 @@ function setSource(index, { name, url, file }) {
       align();
     } else {
       refresh();
-      if (!sources[1 - index]) status.textContent = 'Choose the other angle to sync this clip.';
+      const other = sources[1 - index];
+      if (!other || other.error) {
+        status.textContent = other?.error ?? 'Choose the other angle to sync this clip.';
+      }
     }
   }, { signal, once: true });
   video.addEventListener('loadeddata', () => drawThumbnail(index), { signal, once: true });
   video.addEventListener('seeked', () => drawThumbnail(index), { signal });
-  video.addEventListener('error', () => {
-    source.ready = false;
-    stop();
-    cancelSync();
-    refresh();
-    status.textContent = file
-      ? `Angle ${index + 1} could not play. Try an H.264 MP4.`
-      : 'Demo clips are missing. Run npm run demo in the project, or choose your own clips.';
-  }, { signal });
+  video.addEventListener('error', () => rejectSource(file
+    ? `Angle ${index + 1} could not play. Try an H.264 MP4.`
+    : 'Demo clips are missing. Run npm run demo in the project, or choose your own clips.'), { signal });
   video.src = url;
   video.load();
 }
@@ -278,6 +289,21 @@ demo.addEventListener('click', () => {
 });
 sync.addEventListener('click', align);
 play.addEventListener('click', togglePlay);
+a.addEventListener('ended', finishIfAtEnd);
+a.addEventListener('timeupdate', () => {
+  if (!a.paused && !a.seeking) finishIfAtEnd();
+});
+b.addEventListener('ended', () => {
+  // The follower can run ahead when the reference buffers or a tab is throttled.
+  if (a.paused || finishIfAtEnd()) return;
+  const attempt = playback;
+  b.currentTime = Math.max(0, a.currentTime - offset);
+  b.play().catch(() => {
+    if (attempt !== playback) return;
+    stop();
+    status.textContent = 'Angle 2 stopped early. Press Play to resume both angles.';
+  });
+});
 timeline.addEventListener('input', () => seek(range.start + Number(timeline.value)));
 sound.addEventListener('click', () => {
   a.muted = !a.muted;
