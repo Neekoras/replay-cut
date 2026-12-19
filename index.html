@@ -28,32 +28,51 @@
           </div>
           <div class="transport">
             <button id="play" type="button" disabled>Play</button>
-            <input id="timeline" aria-label="Replay position in seconds" type="range" min="0" max="1" step="0.01" value="0" disabled />
-            <span id="time" class="time">0:00.0 / 0:00.0</span>
+            <span id="time" class="time">0:00.000 / 0:00.0</span>
             <button id="sound" type="button" aria-pressed="false" disabled>Mute</button>
+            <div class="timeline-track">
+              <input id="timeline" aria-label="Replay position in seconds" type="range" min="0" max="1" step="0.001" value="0" disabled />
+              <div id="timeline-edits" hidden>
+                <div id="range-track" class="range-track" role="group" aria-label="Drag export range handles or use the arrow keys">
+                  <span id="range-strip" class="range-strip" aria-hidden="true"></span>
+                  <button id="in-handle" class="timeline-handle" type="button" aria-label="Move In point" aria-keyshortcuts="ArrowLeft ArrowRight"><span>In</span></button>
+                  <button id="out-handle" class="timeline-handle" type="button" aria-label="Move Out point" aria-keyshortcuts="ArrowLeft ArrowRight"><span>Out</span></button>
+                </div>
+                <div id="cut-track" class="cut-track" role="group" aria-label="Drag cut markers or use the arrow keys" hidden></div>
+                <div id="slow-track" class="slow-track" aria-hidden="true" hidden><span id="slow-strip"></span></div>
+              </div>
+            </div>
+          </div>
+          <div id="precision" class="precision" hidden>
+            <div class="frame-controls" role="group" aria-label="Step through replay">
+              <span>30 fps</span>
+              <button id="step-back" type="button" aria-label="Previous replay frame" aria-keyshortcuts="ArrowLeft">−1 frame</button>
+              <button id="step-forward" type="button" aria-label="Next replay frame" aria-keyshortcuts="ArrowRight">+1 frame</button>
+            </div>
           </div>
         </div>
 
         <aside aria-label="Camera controls">
           <div class="aside-heading">
             <h2>Camera angles</h2>
-            <span>Click to switch</span>
           </div>
-          <div class="angle" data-index="0">
-            <button type="button" class="cut" aria-pressed="true" disabled>
-              <canvas width="144" height="81" aria-hidden="true"></canvas>
-              <span class="angle-copy"><strong>Angle 1</strong><span class="clip-name">No clip</span></span>
-              <kbd>1</kbd>
-            </button>
-            <label class="file">Choose clip<input type="file" accept="video/*,.mov,.mp4,.webm" aria-label="Choose clip for angle 1" /></label>
-          </div>
-          <div class="angle" data-index="1">
-            <button type="button" class="cut" aria-pressed="false" disabled>
-              <canvas width="144" height="81" aria-hidden="true"></canvas>
-              <span class="angle-copy"><strong>Angle 2</strong><span class="clip-name">No clip</span></span>
-              <kbd>2</kbd>
-            </button>
-            <label class="file">Choose clip<input type="file" accept="video/*,.mov,.mp4,.webm" aria-label="Choose clip for angle 2" /></label>
+          <div class="angle-grid">
+            <div class="angle" data-index="0">
+              <button type="button" class="cut" aria-pressed="true" disabled>
+                <canvas width="144" height="81" aria-hidden="true"></canvas>
+                <span class="angle-copy"><strong>Angle 1</strong><span class="clip-name">No clip</span></span>
+                <kbd>1</kbd>
+              </button>
+              <label class="file">Choose clip<input type="file" accept="video/*,.mov,.mp4,.webm" aria-label="Choose clip for angle 1" /></label>
+            </div>
+            <div class="angle" data-index="1">
+              <button type="button" class="cut" aria-pressed="false" disabled>
+                <canvas width="144" height="81" aria-hidden="true"></canvas>
+                <span class="angle-copy"><strong>Angle 2</strong><span class="clip-name">No clip</span></span>
+                <kbd>2</kbd>
+              </button>
+              <label class="file">Choose clip<input type="file" accept="video/*,.mov,.mp4,.webm" aria-label="Choose clip for angle 2" /></label>
+            </div>
           </div>
 
           <div class="sync-controls">
@@ -61,7 +80,12 @@
             <div class="sync-actions">
               <button id="sync" type="button" disabled>Auto-sync</button>
               <label for="offset">Angle 2 offset (s)</label>
-              <input id="offset" type="number" step="0.01" value="0.00" disabled />
+              <input id="offset" type="number" step="any" value="0.000" disabled />
+            </div>
+            <div class="nudge-actions" aria-label="Angle 2 sync adjustments" role="group">
+              <span>30 fps</span>
+              <button id="earlier" type="button" aria-label="Move Angle 2 one replay frame earlier" disabled>−1 frame</button>
+              <button id="later" type="button" aria-label="Move Angle 2 one replay frame later" disabled>+1 frame</button>
             </div>
           </div>
         </aside>
@@ -78,6 +102,55 @@
             <a class="download" id="download" download="replay-cut.mp4" hidden>Download MP4</a>
           </div>
           <ol id="cut-list" aria-label="Saved camera switches" hidden></ol>
+          <form id="cut-editor" aria-label="Edit selected switch" hidden>
+            <label for="cut-time">Cut time (s)</label>
+            <input id="cut-time" type="number" step="0.001" required />
+            <button id="cut-back" type="button" aria-label="Move saved cut one frame earlier">−1f</button>
+            <button id="cut-forward" type="button" aria-label="Move saved cut one frame later">+1f</button>
+            <label for="cut-angle">Camera</label>
+            <select id="cut-angle">
+              <option value="0">Angle 1</option>
+              <option value="1">Angle 2</option>
+            </select>
+            <button type="submit">Save cut</button>
+            <button id="delete-cut" type="button">Delete cut</button>
+          </form>
+          <section id="range-panel" class="range-panel" aria-labelledby="range-title" hidden>
+            <div class="edit-heading">
+              <h3 id="range-title">Export range</h3>
+              <span id="range-duration"></span>
+            </div>
+            <form id="range-form" class="range-actions">
+              <label>In (s) <input id="range-in" type="number" min="0" step="any" required /></label>
+              <label>Out (s) <input id="range-out" type="number" min="0" step="any" required /></label>
+              <button type="submit">Apply range</button>
+            </form>
+            <div class="range-actions" role="group" aria-label="Range shortcuts">
+              <button id="mark-in" type="button" aria-keyshortcuts="I">Mark In <kbd aria-hidden="true">I</kbd></button>
+              <button id="mark-out" type="button" aria-keyshortcuts="O">Mark Out <kbd aria-hidden="true">O</kbd></button>
+              <button id="play-range" type="button">Play range</button>
+              <button id="loop-range" type="button" aria-pressed="false">Loop range</button>
+              <button id="reset-range" type="button">Reset range</button>
+            </div>
+            <p id="range-message" role="status" hidden></p>
+          </section>
+          <section id="slow-panel" class="range-panel" aria-labelledby="slow-title" hidden>
+            <div class="edit-heading">
+              <h3 id="slow-title">Slow motion</h3>
+              <span id="slow-summary"></span>
+            </div>
+            <form id="slow-form" class="range-actions">
+              <label>Start (s) <input id="slow-start" type="number" min="0" step="any" required /></label>
+              <label>End (s) <input id="slow-end" type="number" min="0" step="any" required /></label>
+              <label>Speed <select id="slow-rate"><option value="0.5">½×</option><option value="0.75">¾×</option><option value="0.25">¼×</option></select></label>
+              <button type="submit">Apply slow motion</button>
+            </form>
+            <div class="range-actions">
+              <button id="use-range" type="button">Use In and Out</button>
+              <button id="remove-slow" type="button" disabled>Remove slow motion</button>
+            </div>
+            <p id="slow-message" role="status" hidden></p>
+          </section>
           <p id="edit-hint">Record your angle switches to make a replay you can share.</p>
           <p id="export-status" role="status" aria-label="Export status" hidden></p>
         </section>

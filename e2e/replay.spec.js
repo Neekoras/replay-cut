@@ -59,6 +59,29 @@ test('matches the demo, switches while playing, seeks and restarts', async ({ pa
   expect(errors).toEqual([]);
 });
 
+test('updates both live previews and nudges sync without moving the reference playhead', async ({ page }) => {
+  await loadDemo(page);
+  const previews = () => page.locator('.angle canvas').evaluateAll(canvases => canvases.map(canvas => canvas.toDataURL()));
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect.poll(async () => (await getTimes(page))[0]).toBeGreaterThan(0.5);
+  const initialFrames = await previews();
+  await expect.poll(async () => (await previews()).every((frame, index) => frame !== initialFrames[index])).toBe(true);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+
+  const [reference] = await getTimes(page);
+  const offsetInput = page.getByLabel('Angle 2 offset (s)');
+  const initialOffset = Number(await offsetInput.inputValue());
+  await page.getByRole('button', { name: 'Move Angle 2 one replay frame later' }).click();
+  const offset = Number(await offsetInput.inputValue());
+  expect(offset - initialOffset).toBeCloseTo(1 / 30, 3);
+  await expect.poll(async () => {
+    const [a, b] = await getTimes(page);
+    return Math.max(Math.abs(a - reference), Math.abs(b - (reference - offset)));
+  }).toBeLessThan(0.015);
+  await page.getByRole('button', { name: 'Move Angle 2 one replay frame earlier' }).click();
+  expect(Number(await offsetInput.inputValue())).toBe(initialOffset);
+});
+
 test('recovers from no overlap and matches local files in reverse order', async ({ page }) => {
   await loadDemo(page);
   const offset = page.getByLabel('Angle 2 offset (s)');
