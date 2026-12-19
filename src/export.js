@@ -3,13 +3,13 @@ import {
   CanvasSink, CanvasSource, Input, Mp4OutputFormat, Output, QUALITY_HIGH,
   UrlSource, canEncodeAudio, canEncodeVideo,
 } from 'mediabunny';
-import { angleAt } from './cuts.js';
+import { angleAt, REPLAY_FRAME_RATE as frameRate } from './cuts.js';
+import { sourceTimeAt } from './timing.js';
 
 const width = 1280;
 const height = 720;
-const frameRate = 30;
 
-async function copyAudio(track, source, start, duration, signal) {
+async function readAudio(track, start, duration, signal) {
   const sink = new AudioBufferSink(track);
   const first = await sink.getBuffer(start);
   const sampleRate = await track.getSampleRate();
@@ -30,13 +30,35 @@ async function copyAudio(track, source, start, duration, signal) {
     }
   }
   signal.throwIfAborted();
-  await source.add(result);
-  source.close();
+  return result;
 }
 
-export async function exportReplay({ sources, offset, range, cuts, signal, onProgress }) {
+async function renderAudio(track, output, overlapStart, sections, signal) {
+  const first = sections[0];
+  const last = sections.at(-1);
+  const audio = await readAudio(track, overlapStart + first.start, last.end - first.start, signal);
+  let result = audio;
+  if (sections.some(section => section.rate !== 1)) {
+    const render = new OfflineAudioContext(audio.numberOfChannels,
+      Math.round(last.outputEnd * audio.sampleRate), audio.sampleRate);
+    for (const section of sections) {
+      const input = render.createBufferSource();
+      input.buffer = audio;
+      input.playbackRate.value = section.rate;
+      input.connect(render.destination);
+      input.start(section.outputStart, section.start - first.start);
+      input.stop(section.outputEnd);
+    }
+    result = await render.startRendering();
+  }
   signal.throwIfAborted();
-  const duration = range.end - range.start;
+  await output.add(result);
+  output.close();
+}
+
+export async function exportReplay({ sources, offset, overlapStart, sections, cuts, signal, onProgress }) {
+  signal.throwIfAborted();
+  const duration = sections.at(-1).outputEnd;
   const inputs = sources.map(({ file, url }) => new Input({
     formats: ALL_FORMATS,
     source: file ? new BlobSource(file) : new UrlSource(url),
@@ -48,12 +70,12 @@ export async function exportReplay({ sources, offset, range, cuts, signal, onPro
     }
     const tracks = await Promise.all(inputs.map(input => input.getPrimaryVideoTrack()));
     const audio = await inputs[0].getPrimaryAudioTrack();
-    const frames = Math.ceil(duration * frameRate);
+    const frames = Math.ceil(duration * frameRate - 1e-9);
     const timestamps = [[], []];
     const schedule = Array.from({ length: frames }, (_, index) => {
-      const time = index / frameRate;
-      const angle = angleAt(cuts, time);
-      timestamps[angle].push(Math.max(0, range.start + time - (angle === 1 ? offset : 0)));
+      const time = sourceTimeAt(sections, index / frameRate);
+      const angle = angleAt(cuts, time + 1e-9);
+      timestamps[angle].push(Math.max(0, overlapStart + time - (angle === 1 ? offset : 0)));
       return angle;
     });
 
@@ -76,8 +98,17 @@ export async function exportReplay({ sources, offset, range, cuts, signal, onPro
     if (audio) {
       const numberOfChannels = await audio.getNumberOfChannels();
       const sampleRate = await audio.getSampleRate();
-      if (!await audio.canDecode() || !await canEncodeAudio('aac', { numberOfChannels, sampleRate })) {
-        throw new Error('This browser cannot export the audio from Angle 1. Try Chrome and a clip with AAC audio.');
+      if (!await audio.canDecode()) {
+        throw new Error('This browser cannot decode the audio from Angle 1.');
+      }
+      const audioConfig = { numberOfChannels, sampleRate };
+      if (!await canEncodeAudio('aac', audioConfig)) {
+        const { registerAacEncoder } = await import('@mediabunny/aac-encoder');
+        signal.throwIfAborted();
+        registerAacEncoder();
+        if (!await canEncodeAudio('aac', audioConfig)) {
+          throw new Error('This browser cannot encode the audio from Angle 1 as AAC.');
+        }
       }
       audioSource = new AudioBufferSource({ codec: 'aac', bitrate: 128_000 });
       output.addAudioTrack(audioSource);
@@ -99,7 +130,7 @@ export async function exportReplay({ sources, offset, range, cuts, signal, onPro
         }
         videoSource.close();
       })(),
-      audioSource && copyAudio(audio, audioSource, range.start, duration, signal),
+      audioSource && renderAudio(audio, audioSource, overlapStart, sections, signal),
     ]);
     signal.throwIfAborted();
     await output.finalize();
