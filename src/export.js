@@ -101,14 +101,14 @@ export async function exportReplay({ sources, offset, overlapStart, sections, cu
       if (!await audio.canDecode()) {
         throw new Error('This browser cannot decode the audio from Angle 1.');
       }
+      // A native AAC encoder can report support and still mux repeated packet
+      // timestamps. Use the same sample-clock encoder for supported exports.
+      const { registerAacEncoder } = await import('@mediabunny/aac-encoder');
+      signal.throwIfAborted();
+      registerAacEncoder();
       const audioConfig = { numberOfChannels, sampleRate };
       if (!await canEncodeAudio('aac', audioConfig)) {
-        const { registerAacEncoder } = await import('@mediabunny/aac-encoder');
-        signal.throwIfAborted();
-        registerAacEncoder();
-        if (!await canEncodeAudio('aac', audioConfig)) {
-          throw new Error('This browser cannot encode the audio from Angle 1 as AAC.');
-        }
+        throw new Error('This browser cannot encode the audio from Angle 1 as AAC.');
       }
       audioSource = new AudioBufferSource({ codec: 'aac', bitrate: 128_000 });
       output.addAudioTrack(audioSource);
