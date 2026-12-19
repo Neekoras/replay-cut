@@ -15,7 +15,7 @@
 
       <div class="intro">
         <h1>Two angles.<br />One replay.</h1>
-        <p>Line up two recordings by sound. Switch cameras without losing your place.</p>
+        <p>Line up two recordings by sound or by sight. Switch cameras without losing your place.</p>
       </div>
 
       <section class="editor" aria-label="Replay editor">
@@ -49,6 +49,10 @@
               <button id="step-back" type="button" aria-label="Previous replay frame" aria-keyshortcuts="ArrowLeft">−1 frame</button>
               <button id="step-forward" type="button" aria-label="Next replay frame" aria-keyshortcuts="ArrowRight">+1 frame</button>
             </div>
+            <div class="frame-controls" role="group" aria-label="Mark export range">
+              <button id="mark-in" type="button" aria-keyshortcuts="I">Mark In <kbd aria-hidden="true">I</kbd></button>
+              <button id="mark-out" type="button" aria-keyshortcuts="O">Mark Out <kbd aria-hidden="true">O</kbd></button>
+            </div>
           </div>
         </div>
 
@@ -56,6 +60,7 @@
           <div class="aside-heading">
             <h2>Camera angles</h2>
           </div>
+          <p id="camera-mode" aria-live="polite" hidden></p>
           <div class="angle-grid">
             <div class="angle" data-index="0">
               <button type="button" class="cut" aria-pressed="true" disabled>
@@ -77,8 +82,11 @@
 
           <div class="sync-controls">
             <p id="status" role="status">Add two clips to sync by sound.</p>
-            <div class="sync-actions">
+            <div class="sync-methods">
               <button id="sync" type="button" disabled>Auto-sync</button>
+              <button id="align-visually" type="button" aria-haspopup="dialog" aria-controls="visual-sync" disabled>Align visually</button>
+            </div>
+            <div class="sync-actions">
               <label for="offset">Angle 2 offset (s)</label>
               <input id="offset" type="number" step="any" value="0.000" disabled />
             </div>
@@ -126,8 +134,6 @@
               <button type="submit">Apply range</button>
             </form>
             <div class="range-actions" role="group" aria-label="Range shortcuts">
-              <button id="mark-in" type="button" aria-keyshortcuts="I">Mark In <kbd aria-hidden="true">I</kbd></button>
-              <button id="mark-out" type="button" aria-keyshortcuts="O">Mark Out <kbd aria-hidden="true">O</kbd></button>
               <button id="play-range" type="button">Play range</button>
               <button id="loop-range" type="button" aria-pressed="false">Loop range</button>
               <button id="reset-range" type="button">Reset range</button>
@@ -159,6 +165,54 @@
       <footer><span>Clips stay on this device.</span><span><kbd>Space</kbd> Play / pause <kbd>1</kbd> <kbd>2</kbd> Choose angle</span></footer>
       <p id="credit" class="credit" hidden>Demo footage: <a href="https://traces.cs.umass.edu/docs/traces/multimedia/#the-jiku-mobile-video-dataset">Jiku Mobile Video Dataset</a>.</p>
     </main>
+    <dialog id="visual-sync" aria-labelledby="visual-sync-title" aria-describedby="visual-sync-help">
+      <h2 id="visual-sync-title" tabindex="-1" autofocus>Align visually</h2>
+      <p id="visual-sync-help">Play or scrub each clip to find the same moment. A 1/30 s step may repeat a source frame.</p>
+      <div class="alignment-angles">
+        <section class="alignment-angle" aria-labelledby="alignment-a-title">
+          <h3 id="alignment-a-title">Angle 1 <span>Reference</span></h3>
+          <div class="alignment-frame" aria-hidden="true">
+            <canvas hidden></canvas><span>Loading frame…</span>
+          </div>
+          <div class="alignment-transport">
+            <button type="button" data-sample-play aria-label="Play Angle 1 sample">Play</button>
+            <input type="range" aria-label="Scrub Angle 1" aria-keyshortcuts="PageUp PageDown" min="0" max="1" step="any" value="0" />
+            <button type="button" data-sample-zoom aria-label="Magnify Angle 1 sample 2×" aria-pressed="false">2×</button>
+          </div>
+          <div class="alignment-controls">
+            <label>Time (s) <input type="number" aria-label="Angle 1 sample time in seconds" min="0" step="any" /></label>
+            <button type="button" data-step="-1" aria-label="Step Angle 1 earlier by 1/30 second">−1/30 s</button>
+            <button type="button" data-step="1" aria-label="Step Angle 1 later by 1/30 second">+1/30 s</button>
+          </div>
+        </section>
+        <section class="alignment-angle" aria-labelledby="alignment-b-title">
+          <h3 id="alignment-b-title">Angle 2 <span>Adjusts to match</span></h3>
+          <div class="alignment-frame" aria-hidden="true">
+            <canvas hidden></canvas><span>Loading frame…</span>
+          </div>
+          <div class="alignment-transport">
+            <button type="button" data-sample-play aria-label="Play Angle 2 sample">Play</button>
+            <input type="range" aria-label="Scrub Angle 2" aria-keyshortcuts="PageUp PageDown" min="0" max="1" step="any" value="0" />
+            <button type="button" data-sample-zoom aria-label="Magnify Angle 2 sample 2×" aria-pressed="false">2×</button>
+          </div>
+          <div class="alignment-controls">
+            <label>Time (s) <input type="number" aria-label="Angle 2 sample time in seconds" min="0" step="any" /></label>
+            <button type="button" data-step="-1" aria-label="Step Angle 2 earlier by 1/30 second">−1/30 s</button>
+            <button type="button" data-step="1" aria-label="Step Angle 2 later by 1/30 second">+1/30 s</button>
+          </div>
+        </section>
+      </div>
+      <div class="alignment-footer">
+        <p id="alignment-feedback" role="status"></p>
+        <div class="alignment-actions">
+          <button id="cancel-alignment" type="button">Cancel</button>
+          <button id="apply-alignment" type="button" aria-label="Apply alignment" disabled>
+            <span class="alignment-apply-full" aria-hidden="true">Apply alignment</span>
+            <span class="alignment-apply-short" aria-hidden="true">Apply</span>
+          </button>
+        </div>
+      </div>
+    </dialog>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

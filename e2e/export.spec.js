@@ -198,15 +198,16 @@ test('drags timing controls and loops a slow-motion section', async ({ page }) =
 });
 
 test('downloads an MP4 with the saved angles and uninterrupted Angle 1 audio', async ({ page, browserName }, testInfo) => {
-  // H.264/AAC encoding depends on the browser and OS. The preview tests above
-  // still run in all three browser projects.
-  test.skip(browserName !== 'chromium', 'Chromium MP4 export target');
-  test.setTimeout(60_000);
+  test.setTimeout(120_000);
+  // Linux WebKit can encode H.264, but native H.264 seeks on local files fail
+  // on some builds. VP8 lets the same test exercise its AAC export path.
+  const useWebm = browserName === 'webkit';
   const fixtures = ['red', 'blue'].map((color, index) => {
-    const path = testInfo.outputPath(`angle-${index + 1}.mp4`);
+    const path = testInfo.outputPath(`angle-${index + 1}.${useWebm ? 'webm' : 'mp4'}`);
     mkdirSync(dirname(path), { recursive: true });
     ffmpeg(['-f', 'lavfi', '-i', `color=${color}:s=320x180:r=30`, '-f', 'lavfi', '-i',
-      `sine=frequency=${index ? 880 : 440}:sample_rate=48000`, '-t', '4', '-c:v', 'libx264', '-c:a', 'aac', path]);
+      `sine=frequency=${index ? 880 : 440}:sample_rate=48000`, '-t', '4',
+      '-c:v', useWebm ? 'libvpx' : 'libx264', '-c:a', useWebm ? 'libopus' : 'aac', path]);
     return path;
   });
   await page.goto('/');
@@ -235,6 +236,11 @@ test('downloads an MP4 with the saved angles and uninterrupted Angle 1 audio', a
   const { format, streams } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', movie]));
   expect(streams.map(stream => stream.codec_name)).toEqual(['h264', 'aac']);
   expect(Number(format.duration)).toBeCloseTo(3.5, 1);
+  const { packets } = JSON.parse(execFileSync('ffprobe', [
+    '-v', 'error', '-select_streams', 'a:0', '-show_packets', '-show_entries', 'packet=pts', '-of', 'json', movie,
+  ]));
+  expect(packets.length).toBeGreaterThan(100);
+  expect(packets.slice(1).every(({ pts }, index) => pts > packets[index].pts)).toBe(true);
   for (const [timestamp, angle] of [['1.466667', 0], ['1.5', 1], ['2.466667', 1], ['2.5', 0]]) {
     const [r, , b] = ffmpeg(['-ss', timestamp, '-i', movie, '-frames:v', '1', '-vf', 'scale=1:1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-']);
     expect(angle ? b - r : r - b).toBeGreaterThan(150);
@@ -262,7 +268,7 @@ test('downloads an MP4 with the saved angles and uninterrupted Angle 1 audio', a
   await page.getByRole('button', { name: 'Apply slow motion' }).click();
   await expect(page.getByRole('link', { name: 'Download MP4' })).toBeHidden();
   await page.getByRole('button', { name: 'Export MP4' }).click();
-  await expect(page.getByText('MP4 ready to download.')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText('MP4 ready to download.')).toBeVisible({ timeout: 45_000 });
   const [trimmedDownload] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Download MP4' }).click()]);
   const trimmed = testInfo.outputPath('trimmed.mp4');
   await trimmedDownload.saveAs(trimmed);

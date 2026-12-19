@@ -3,14 +3,16 @@ import { SAMPLE_RATE, sharedRange } from './sync.js';
 import { angleAt, insertCut, removeRedundantCuts, REPLAY_FRAME_RATE } from './cuts.js';
 import { replaySections } from './timing.js';
 import { bindTimelineDrag } from './timeline-drag.js';
+import { bindVisualSync } from './visual-sync.js';
 
 const get = selector => document.querySelector(selector);
-const a = get('#video-a');
-const b = get('#video-b');
+let a = get('#video-a');
+let b = get('#video-b');
 const screen = get('.screen');
 const empty = get('#empty');
 const viewLabel = get('#view-label');
 const angles = [...document.querySelectorAll('.angle')];
+const cameraMode = get('#camera-mode');
 const play = get('#play');
 const sound = get('#sound');
 const timeline = get('#timeline');
@@ -20,6 +22,7 @@ const earlier = get('#earlier');
 const later = get('#later');
 const status = get('#status');
 const sync = get('#sync');
+const alignVisually = get('#align-visually');
 const demo = get('#demo');
 const credit = get('#credit');
 const record = get('#record');
@@ -70,7 +73,15 @@ const useRange = get('#use-range');
 const removeSlow = get('#remove-slow');
 const sources = [null, null];
 const videos = [a, b];
+const videoTemplates = videos.map(video => video.cloneNode(false));
+const pendingSources = new Set();
+const sourceErrors = ['', ''];
+const sourceLoadTimeout = 20_000;
 const maxAutoDuration = 60;
+const minimumOverlap = 0.05;
+const timingEpsilon = 1e-9;
+const hasUsableOverlap = ({ start, end }) => end - start >= minimumOverlap - timingEpsilon;
+const editTimingConflict = 'This alignment would put a saved cut, range, or undo step outside shared playback. Choose samples that keep those moments in both clips.';
 
 let offset = 0;
 let range = { start: 0, end: 0 };
@@ -87,9 +98,10 @@ let trim = { start: 0, end: null };
 let rangePlayback = null;
 let slow = null;
 let dragReadout = '';
+let syncMessage = status.textContent;
 
 const clipsReady = () => sources.every(source => source?.ready);
-const hasOverlap = () => clipsReady() && range.end - range.start >= 0.05;
+const hasOverlap = () => clipsReady() && hasUsableOverlap(range);
 const replayDuration = () => hasOverlap() ? range.end - range.start : 0;
 const replayPosition = () => Math.max(0, Math.min(replayDuration(), a.currentTime - range.start));
 const exportLimit = 60;
@@ -108,12 +120,11 @@ function formatTime(seconds, precision = 1) {
   return `${Math.floor(wholeSeconds / 60)}:${String(wholeSeconds % 60).padStart(2, '0')}.${fraction}`;
 }
 
-function refreshTime() {
+function refreshTime(position = replayPosition()) {
   const duration = replayDuration();
-  const position = replayPosition();
   timeline.value = position;
   time.textContent = dragReadout || `${formatTime(position, 3)} / ${formatTime(duration)}`;
-  if (previewing) showAngle(angleAt(cuts, position));
+  if (previewing) showAngle(angleAt(cuts, position + timingEpsilon));
 }
 
 function showAngle(index) {
@@ -142,6 +153,18 @@ function chooseAngle(index) {
 function announceExport(message) {
   exportStatus.hidden = !message;
   exportStatus.textContent = message;
+}
+
+function refreshStatus() {
+  const loading = [...pendingSources].map(request => request.label);
+  const errors = sourceErrors.filter(Boolean);
+  const message = [...loading, ...errors, loading.length ? '' : syncMessage].filter(Boolean).join(' ');
+  if (status.textContent !== message) status.textContent = message;
+}
+
+function announceSync(message) {
+  syncMessage = message;
+  refreshStatus();
 }
 
 function clearDownload() {
@@ -192,24 +215,11 @@ function refreshRange() {
   drawRange(trim.start, trimEnd());
 }
 
-function constrainTrim() {
-  if (!hasOverlap()) return;
-  const duration = replayDuration();
-  const end = Math.min(trim.end ?? duration, duration);
-  if (end - trim.start < frameDuration - 1e-9) {
-    trim = { start: 0, end: null };
-    announceRange('Range reset because it no longer fits the shared playback.');
-  } else if (trim.end > duration) {
-    trim = { ...trim, end: duration };
-    announceRange('Out point shortened to fit the shared playback.');
-  }
-}
-
 function setTrim(start, end) {
   if (!hasOverlap() || markIn.disabled) return;
   const duration = replayDuration();
   // The displayed end is rounded to milliseconds; preserve the true endpoint.
-  if (Math.abs(end - duration) <= 0.0005 + Number.EPSILON) end = null;
+  if (end !== trim.end && Math.abs(end - duration) <= 0.0005 + Number.EPSILON) end = null;
   const last = end ?? duration;
   if (!Number.isFinite(start) || !Number.isFinite(last) || start < 0 || last > duration ||
       last - start < frameDuration - 1e-9) {
@@ -241,13 +251,6 @@ function announceSlow(message) {
   slowMessage.textContent = message;
 }
 
-function constrainSlow() {
-  if (!slow || !hasOverlap() || slow.end <= replayDuration()) return;
-  const end = replayDuration();
-  slow = end - slow.start >= frameDuration ? { ...slow, end } : null;
-  announceSlow(slow ? 'Slow motion shortened to fit the timeline.' : 'Slow motion removed because it no longer fits.');
-}
-
 function setSlow(next) {
   if (useRange.disabled) return;
   if (next && (!Number.isFinite(next.start) || !Number.isFinite(next.end) || next.start < 0 ||
@@ -269,6 +272,7 @@ function setSlow(next) {
 
 function refreshEdit() {
   const ready = hasOverlap() && !operation && !exportJob;
+  alignVisually.disabled = !clipsReady() || !!exportJob;
   earlier.disabled = later.disabled = !clipsReady() || !!operation || !!exportJob;
   record.disabled = !ready;
   preview.disabled = !ready || !cuts.length || recording;
@@ -278,7 +282,11 @@ function refreshEdit() {
   exportButton.textContent = exportJob ? 'Cancel export' : 'Export MP4';
   record.textContent = recording ? 'Stop recording' : 'Record cuts';
   record.setAttribute('aria-pressed', recording);
-  preview.setAttribute('aria-pressed', previewing);
+  preview.setAttribute('aria-pressed', previewing && !recording);
+  const mode = recording ? 'Recording: Choose an angle to save a switch.' : 'Camera buttons preview only.';
+  cameraMode.hidden = !hasOverlap();
+  cameraMode.dataset.recording = recording;
+  if (cameraMode.textContent !== mode) cameraMode.textContent = mode;
   cutEditor.hidden = !ready || recording || !selectedCut || selectedCut.time >= replayDuration();
   precision.hidden = timelineEdits.hidden = rangePanel.hidden = slowPanel.hidden = !hasOverlap();
   stepBack.disabled = stepForward.disabled = !ready;
@@ -353,10 +361,16 @@ function cutLimits(cut) {
   const index = cuts.indexOf(cut);
   const previous = cuts[index - 1];
   const next = cuts[index + 1];
-  const lastReplayMillisecond = Math.ceil(replayDuration() * 1000) - 1;
-  const lastCutMillisecond = next ? Math.round(next.time * 1000) - 1 : Infinity;
-  return [previous ? milliseconds(previous.time + 0.001) : 0,
-    Math.min(lastReplayMillisecond, lastCutMillisecond) / 1000];
+  const firstMillisecond = previous ? Math.floor((previous.time + timingEpsilon) * 1000) + 1 : 0;
+  const lastMillisecond = Math.ceil((Math.min(replayDuration(), next?.time ?? Infinity) - timingEpsilon) * 1000) - 1;
+  return [firstMillisecond / 1000, lastMillisecond / 1000];
+}
+
+function constrainCutMove(cut, position, target = position) {
+  const [first, last] = cutLimits(cut);
+  if (first > last) return cut.time;
+  const bounded = clamp(target, first, last);
+  return (bounded - cut.time) * (position - cut.time) > 0 ? bounded : cut.time;
 }
 
 function createCutMarker(cut) {
@@ -375,7 +389,7 @@ function createCutMarker(cut) {
     place(position);
     showDragTime(marker.title, dragging);
   };
-  const constrain = position => clamp(milliseconds(position), ...cutLimits(cut));
+  const constrain = position => constrainCutMove(cut, position, milliseconds(position));
   const commit = position => {
     if (marker.disabled || position === cut.time) return;
     selectCut(cut);
@@ -384,7 +398,7 @@ function createCutMarker(cut) {
   };
   place(cut.time);
   bindTimelineDrag(marker, cutTrack, { getTime: () => cut.time, getDuration: replayDuration, constrain, update, commit });
-  bindHandleKeys(marker, direction => commit(constrain(cut.time + direction * frameDuration)));
+  bindHandleKeys(marker, direction => commit(constrainCutMove(cut, cut.time + direction * frameDuration)));
   marker.addEventListener('click', () => selectCut(cut));
   return marker;
 }
@@ -401,8 +415,8 @@ function bindHandleKeys(handle, nudge) {
 function bindTrimHandle(handle, isIn) {
   const getTime = () => isIn ? trim.start : trimEnd();
   const constrain = position => isIn
-    ? clamp(milliseconds(position), 0, trimEnd() - frameDuration)
-    : clamp(milliseconds(position), trim.start + frameDuration, replayDuration());
+    ? clamp(position, 0, trimEnd() - frameDuration)
+    : clamp(position, trim.start + frameDuration, replayDuration());
   const update = (position, dragging = false) => {
     drawRange(isIn ? position : trim.start, isIn ? trimEnd() : position);
     showDragTime(handle.title, dragging);
@@ -415,23 +429,29 @@ function bindTrimHandle(handle, isIn) {
     if (isIn) setTrim(position, trim.end);
     else setTrim(trim.start, position);
   };
-  bindTimelineDrag(handle, rangeTrack, { getTime, getDuration: replayDuration, constrain, update, commit });
+  bindTimelineDrag(handle, rangeTrack, { getTime, getDuration: replayDuration,
+    constrain: position => constrain(milliseconds(position)), update, commit,
+  });
   bindHandleKeys(handle, direction => commit(constrain(getTime() + direction * frameDuration)));
 }
 
 function refreshCutFields() {
   if (!selectedCut) return;
-  [cutTime.min, cutTime.max] = cutLimits(selectedCut);
-  cutTime.value = selectedCut.time.toFixed(3);
+  const [min, max] = cutLimits(selectedCut);
+  const display = selectedCut.time.toFixed(3);
+  // Alignment can leave a cut between milliseconds. Allow its displayed value
+  // so saving a camera-only change does not move the cut or fail validation.
+  cutTime.min = Math.min(min, Number(display));
+  cutTime.max = Math.max(max, Number(display));
+  cutTime.value = display;
   cutAngle.value = selectedCut.angle;
-  cutBack.disabled = selectedCut.time <= Number(cutTime.min);
-  cutForward.disabled = selectedCut.time >= Number(cutTime.max);
+  cutBack.disabled = selectedCut.time <= min;
+  cutForward.disabled = selectedCut.time >= max;
 }
 
 function nudgeCut(direction) {
   if (cutEditor.hidden) return;
-  const time = milliseconds(selectedCut.time + direction * frameDuration);
-  const bounded = clamp(time, ...cutLimits(selectedCut));
+  const bounded = constrainCutMove(selectedCut, selectedCut.time + direction * frameDuration);
   if (bounded !== selectedCut.time) updateSelectedCut({ ...selectedCut, time: bounded });
 }
 
@@ -524,20 +544,19 @@ function positionVideos(referenceTime) {
   a.currentTime = referenceTime;
   b.currentTime = Math.max(0, referenceTime - offset);
   if (!a.paused) setPlaybackRates(speedAt(referenceTime));
-  refreshTime();
+  refreshTime(clamp(referenceTime - range.start, 0, replayDuration()));
 }
 
 function refresh() {
   const ready = clipsReady();
   const available = hasOverlap();
-  offsetInput.disabled = !ready || !!operation;
-  sync.disabled = !ready || !!operation;
+  refreshSyncControls();
   play.disabled = sound.disabled = timeline.disabled = !available;
   timeline.max = available ? range.end - range.start : 1;
   screen.dataset.ready = available;
   empty.hidden = available;
   viewLabel.hidden = !available;
-  empty.textContent = ready ? 'Adjust the offset so the clips overlap.' : 'Load the demo or choose two clips of the same moment.';
+  empty.textContent = ready ? 'No shared playback. Align visually or adjust the offset.' : 'Load the demo or choose two clips of the same moment.';
   angles.forEach(angle => { angle.querySelector('.cut').disabled = !available; });
   renderCuts();
   refreshRange();
@@ -546,30 +565,69 @@ function refresh() {
   refreshTime();
 }
 
+function refreshSyncControls() {
+  offsetInput.disabled = sync.disabled = !clipsReady() || !!operation;
+}
+
+const hasTrim = trim => trim.start !== 0 || trim.end !== null;
+
+function wouldClipSavedEdit(nextRange) {
+  const usable = hasUsableOverlap(nextRange);
+  const inside = time => usable && range.start + time >= nextRange.start - timingEpsilon &&
+    range.start + time <= nextRange.end + timingEpsilon;
+  const insideSpan = (start, end) => inside(start) && inside(end);
+  return [{ cuts, trim, slow }, ...history].some(edit =>
+    edit.cuts.some(cut => !inside(cut.time) || range.start + cut.time >= nextRange.end - timingEpsilon) ||
+    (hasTrim(edit.trim) && !insideSpan(edit.trim.start, edit.trim.end ?? replayDuration())) ||
+    (edit.slow && !insideSpan(edit.slow.start, edit.slow.end))
+  );
+}
+
 function applyOffset(nextOffset, referenceTime = null) {
+  const nextRange = sharedRange(a.duration, b.duration, nextOffset);
+  const rangeChanged = nextRange.start !== range.start || nextRange.end !== range.end;
+  if (rangeChanged && wouldClipSavedEdit(nextRange)) {
+    offsetInput.value = offset.toFixed(3);
+    announceSync(editTimingConflict);
+    return false;
+  }
   stop();
   recording = false;
   if (offset !== nextOffset) {
     exportJob?.abort();
     clearDownload();
   }
+  if (rangeChanged) {
+    // Keep every edit on its original Angle 1 source moment, including edits
+    // that can be restored with Undo. The untrimmed default follows the overlap.
+    const move = time => clamp(time + (range.start - nextRange.start), 0, nextRange.end - nextRange.start);
+    const rebase = edit => ({
+      cuts: edit.cuts.map(cut => ({ ...cut, time: move(cut.time) })),
+      trim: hasTrim(edit.trim) ? { start: move(edit.trim.start), end: move(edit.trim.end ?? replayDuration()) } : edit.trim,
+      slow: edit.slow && { ...edit.slow, start: move(edit.slow.start), end: move(edit.slow.end) },
+    });
+    const selectedIndex = cuts.indexOf(selectedCut);
+    ({ cuts, trim, slow } = rebase({ cuts, trim, slow }));
+    selectedCut = cuts[selectedIndex] ?? null;
+    history = history.map(rebase);
+  }
   offset = nextOffset;
   offsetInput.value = offset.toFixed(3);
-  range = sharedRange(a.duration, b.duration, offset);
-  constrainTrim();
-  constrainSlow();
+  range = nextRange;
   refresh();
   seek(Math.max(range.start, Math.min(range.end, referenceTime ?? range.start)));
+  return true;
 }
 
 function nudgeOffset(direction) {
-  applyOffset(offset + direction / REPLAY_FRAME_RATE, a.currentTime);
-  status.textContent = hasOverlap()
+  if (!applyOffset(offset + direction / REPLAY_FRAME_RATE, a.currentTime)) return;
+  announceSync(hasOverlap()
     ? `Angle 2 moved one replay frame ${direction < 0 ? 'earlier' : 'later'}.`
-    : 'This offset leaves no shared playback time.';
+    : 'This offset leaves no shared playback time.');
 }
 
 function finishIfAtEnd() {
+  if (visualSync.active) return false;
   const end = rangePlayback?.end ?? range.end;
   if (hasOverlap() && !a.seeking && (a.currentTime >= end - (rangePlayback ? 0.001 : 0.015) || a.ended)) {
     if (rangePlayback?.loop) {
@@ -585,9 +643,8 @@ function finishIfAtEnd() {
   return false;
 }
 
-function tick() {
-  if (finishIfAtEnd()) return;
-
+function updatePlayback() {
+  if (finishIfAtEnd()) return false;
   const rate = speedAt(a.currentTime);
   if (!a.seeking && !b.seeking) {
     const target = a.currentTime - offset;
@@ -600,7 +657,11 @@ function tick() {
     setPlaybackRates(rate);
   }
   refreshTime();
-  frame = requestAnimationFrame(tick);
+  return true;
+}
+
+function tick() {
+  if (updatePlayback()) frame = requestAnimationFrame(tick);
 }
 
 function togglePlay() {
@@ -626,13 +687,14 @@ async function startPlayback(start, selection = null) {
   } catch {
     if (attempt !== playback) return;
     stop();
-    status.textContent = 'Playback could not start. Try Play again or choose another clip.';
+    announceSync('Playback could not start. Try Play again or choose another clip.');
   }
 }
 
 function drawThumbnail(index) {
   const video = videos[index];
-  if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth || !video.videoHeight) return;
+  if (visualSync.active || video.seeking || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+      !video.videoWidth || !video.videoHeight) return;
   const canvas = angles[index].querySelector('canvas');
   const context = canvas.getContext('2d');
   const scale = Math.min(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
@@ -647,7 +709,135 @@ function cancelSync() {
   operation = null;
 }
 
-function setSource(index, { name, url, file }) {
+function unloadClip(video, source) {
+  video.removeAttribute('src');
+  video.load();
+  if (source?.file) URL.revokeObjectURL(source.url);
+}
+
+function finishSourceRequest(request, keepClips = false) {
+  pendingSources.delete(request);
+  request.controller.abort();
+  for (const clip of request.clips) {
+    clearTimeout(clip.timeout);
+    if (!keepClips) unloadClip(clip.video, clip);
+  }
+}
+
+function sourceError(clip, reason) {
+  if (!clip.file) {
+    return reason === 'timeout' ? 'Demo clips took too long to load. Try Load demo again or choose your own clips.'
+      : 'Demo clips are missing. Run npm run demo in the project, or choose your own clips.';
+  }
+  const number = clip.index + 1;
+  const retained = sources[clip.index]?.ready ? ' Your current clip was kept.' : '';
+  if (reason === 'clock') {
+    return `Angle ${number} could not prepare the clip's timeline. Try re-exporting it as an H.264 MP4 with video and audio starting at zero.${retained}`;
+  }
+  const problem = reason === 'metadata' ? `Angle ${number} needs a playable video file with a known duration.`
+    : reason === 'timeout' ? `Angle ${number} took too long to load.`
+    : `Angle ${number} could not play.`;
+  return `${problem} Try an H.264 MP4.${retained}`;
+}
+
+function stageSources(choices) {
+  const indices = choices.map(clip => clip.index);
+  // The latest choice wins for each angle. The demo is a single request for both angles.
+  for (const request of pendingSources) {
+    if (request.clips.some(clip => indices.includes(clip.index))) finishSourceRequest(request);
+  }
+  for (const index of indices) sourceErrors[index] = '';
+  const clips = choices.map(clip => ({
+    ...clip, url: clip.file ? URL.createObjectURL(clip.file) : clip.url,
+    video: videoTemplates[clip.index].cloneNode(false), ready: false,
+  }));
+  const request = {
+    clips,
+    label: clips.length === 2 ? 'Checking demo clips…' : `Checking Angle ${indices[0] + 1}…`,
+    controller: new AbortController(),
+  };
+  pendingSources.add(request);
+  refreshStatus();
+
+  const { signal } = request.controller;
+  for (const clip of clips) {
+    const { video } = clip;
+    const reject = reason => {
+      if (signal.aborted) return;
+      finishSourceRequest(request);
+      sourceErrors[clip.index] = sourceError(clip, reason);
+      refreshStatus();
+    };
+    const checkMetadata = () => {
+      if (Number.isFinite(video.duration) && video.duration > 0 && video.videoWidth && video.videoHeight) return true;
+      reject('metadata');
+      return false;
+    };
+    const checkFrame = () => {
+      if (video.error || video.seeking ||
+          video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !checkMetadata()) return;
+      while (clip.clockProbes?.length) {
+        const target = clip.clockProbes[0];
+        if (clip.clockTarget !== target) {
+          clip.clockTarget = target;
+          video.currentTime = target;
+        }
+        if (video.seeking) return;
+        if (Math.abs(video.currentTime - target) > 0.002) {
+          reject('clock');
+          return;
+        }
+        clip.clockProbes.shift();
+      }
+      clip.ready = true;
+      clearTimeout(clip.timeout);
+      if (clips.every(clip => clip.ready && !clip.video.error)) {
+        finishSourceRequest(request, true);
+        commitSources(clips);
+      }
+    };
+    clip.timeout = setTimeout(() => reject('timeout'), sourceLoadTimeout);
+    video.addEventListener('loadedmetadata', checkMetadata, { signal });
+    video.addEventListener('loadeddata', checkFrame, { signal });
+    video.addEventListener('canplay', checkFrame, { signal });
+    video.addEventListener('error', () => reject(), { signal });
+    const load = async () => {
+      try {
+        if (clip.file) {
+          const { normalizeSourceClock } = await import('./source-clock.js');
+          const { file, audioStart = 0, videoStart = 0 } = await normalizeSourceClock(clip.file, signal);
+          if (signal.aborted) return;
+          // WebKit can pass a staged seek and then clamp the same seek after
+          // the clip is committed. Keep the current edit for known unsafe gaps.
+          const webkit = /AppleWebKit\//.test(navigator.userAgent) && !/\b(?:Chrome|Chromium)\//.test(navigator.userAgent);
+          if (webkit && (audioStart > 0.002 || videoStart > frameDuration)) {
+            reject('clock');
+            return;
+          }
+          if (file !== clip.file) {
+            const url = URL.createObjectURL(file);
+            URL.revokeObjectURL(clip.url);
+            Object.assign(clip, { url, file });
+          }
+          const trackGap = Math.max(audioStart, videoStart > frameDuration ? videoStart : 0);
+          if (trackGap > 0.002) {
+            clip.clockProbes = [Math.min(0.25, trackGap / 2), 0];
+            video.addEventListener('seeked', checkFrame, { signal });
+          }
+          clip.audioStartsLate = audioStart > 0;
+        }
+        video.src = clip.url;
+        video.load();
+      } catch {
+        reject('clock');
+      }
+    };
+    void load();
+  }
+}
+
+function commitSources(clips) {
+  visualSync.close();
   stop();
   cancelSync();
   exportJob?.abort();
@@ -660,51 +850,43 @@ function setSource(index, { name, url, file }) {
   announceRange('');
   announceSlow('');
   recording = previewing = false;
-  const video = videos[index];
-  const previous = sources[index];
-  previous?.controller.abort();
-  if (previous?.file) URL.revokeObjectURL(previous.url);
-
-  const source = { name, url, file, controller: new AbortController(), ready: false };
-  sources[index] = source;
-  const { signal } = source.controller;
-  const angle = angles[index];
-  const canvas = angle.querySelector('canvas');
-  canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
-  angle.querySelector('.clip-name').textContent = name;
-  status.textContent = `Loading angle ${index + 1}…`;
-  refresh();
-
-  function rejectSource(message) {
-    source.ready = false;
-    source.error = message;
-    stop();
-    cancelSync();
-    exportJob?.abort();
-    clearDownload();
-    refresh();
-    status.textContent = message;
+  for (const { index, name, url, file, video, audioStartsLate } of clips) {
+    const previous = sources[index];
+    const oldVideo = videos[index];
+    previous?.controller.abort();
+    video.muted = oldVideo.muted;
+    video.preservesPitch = oldVideo.preservesPitch;
+    // Keep the decoder that produced the frame; assigning its URL again would reload the clip.
+    oldVideo.replaceWith(video);
+    unloadClip(oldVideo, previous);
+    videos[index] = video;
+    [a, b] = videos;
+    const source = { url, file, index, audioStartsLate, controller: new AbortController(), ready: true };
+    sources[index] = source;
+    const angle = angles[index];
+    const canvas = angle.querySelector('canvas');
+    canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+    angle.querySelector('.clip-name').textContent = name;
+    bindClip(video, source);
+    drawThumbnail(index);
   }
+  credit.hidden = !sources.some(source => source && !source.file);
 
-  video.addEventListener('loadedmetadata', () => {
-    if (!Number.isFinite(video.duration) || !video.videoWidth) {
-      rejectSource(`Angle ${index + 1} needs a playable video file with a known duration.`);
-      return;
-    }
-    source.ready = true;
-    if (clipsReady()) {
-      applyOffset(0);
-      showAngle(0);
-      align();
-    } else {
-      refresh();
-      const other = sources[1 - index];
-      if (!other || other.error) {
-        status.textContent = other?.error ?? 'Choose the other angle to sync this clip.';
-      }
-    }
-  }, { signal, once: true });
-  video.addEventListener('loadeddata', () => drawThumbnail(index), { signal, once: true });
+  if (clipsReady()) {
+    applyOffset(0);
+    showAngle(0);
+    align();
+  } else {
+    refresh();
+    const activeError = sources.find(source => source?.error)?.error;
+    announceSync(activeError ?? (sourceErrors.some(Boolean) ? '' : 'Choose the other angle to sync this clip.'));
+  }
+}
+
+function bindClip(video, source) {
+  const { index } = source;
+  const { signal } = source.controller;
+
   video.addEventListener('seeked', () => drawThumbnail(index), { signal });
   if (video.requestVideoFrameCallback) {
     let previewFrame;
@@ -717,14 +899,44 @@ function setSource(index, { name, url, file }) {
   } else {
     video.addEventListener('timeupdate', () => drawThumbnail(index), { signal });
   }
-  video.addEventListener('error', () => rejectSource(file
-    ? `Angle ${index + 1} could not play. Try an H.264 MP4.`
-    : 'Demo clips are missing. Run npm run demo in the project, or choose your own clips.'), { signal });
-  video.src = url;
-  video.load();
+  video.addEventListener('error', () => {
+    if (!video.error) return;
+    source.ready = false;
+    source.error = sourceError(source);
+    visualSync.close();
+    stop();
+    cancelSync();
+    exportJob?.abort();
+    clearDownload();
+    refresh();
+    announceSync(source.error);
+  }, { signal });
+  if (index === 0) {
+    video.addEventListener('ended', finishIfAtEnd, { signal });
+    video.addEventListener('timeupdate', () => {
+      // Media events continue when a background tab stops getting animation frames.
+      if (!visualSync.active && !video.paused && !video.seeking) updatePlayback();
+    }, { signal });
+  } else {
+    video.addEventListener('ended', () => {
+      // The follower can run ahead when the reference buffers or a tab is throttled.
+      if (visualSync.active || a.paused || finishIfAtEnd()) return;
+      const attempt = playback;
+      video.currentTime = Math.max(0, a.currentTime - offset);
+      video.play().catch(() => {
+        if (attempt !== playback) return;
+        stop();
+        announceSync('Angle 2 stopped early. Press Play to resume both angles.');
+      });
+    }, { signal });
+  }
 }
 
 async function decode(source, signal) {
+  if (source.audioStartsLate) {
+    const { decodeDelayedAudio } = await import('./source-clock.js');
+    return decodeDelayedAudio(source.file, SAMPLE_RATE, maxAutoDuration + 0.05, signal);
+  }
   let bytes;
   if (source.file) {
     bytes = await source.file.arrayBuffer();
@@ -737,6 +949,7 @@ async function decode(source, signal) {
 
   const decoder = new OfflineAudioContext(1, 1, SAMPLE_RATE);
   const audio = await decoder.decodeAudioData(bytes);
+  signal.throwIfAborted();
   // Mix down explicitly: decodeAudioData resamples but preserves channel count.
   const mono = new Float32Array(audio.length);
   for (let channel = 0; channel < audio.numberOfChannels; channel++) {
@@ -759,13 +972,13 @@ function matchInWorker(samples, signal) {
 }
 
 async function align() {
-  if (!clipsReady() || operation) return;
+  if (!clipsReady() || operation || visualSync.active) return;
   if (videos.some(video => video.duration > maxAutoDuration + 0.05)) {
-    status.textContent = 'Auto-sync supports clips up to 60 seconds. Trim them or enter an offset.';
+    announceSync('Auto-sync supports clips up to 60 seconds. Align visually or enter an offset.');
     return;
   }
   if (sources.some(source => source.file?.size > 150 * 1024 ** 2)) {
-    status.textContent = 'Auto-sync supports files up to 150 MB. Try a smaller export or enter an offset.';
+    announceSync('Auto-sync supports files up to 150 MB. Align visually or enter an offset.');
     return;
   }
 
@@ -774,7 +987,7 @@ async function align() {
   const current = new AbortController();
   operation = current;
   const { signal } = current;
-  status.textContent = 'Listening for matching audio…';
+  announceSync('Listening for matching audio…');
   refresh();
 
   try {
@@ -782,13 +995,14 @@ async function align() {
     const result = await matchInWorker(samples, signal);
     if (signal.aborted) return;
     if (result.matched) {
-      applyOffset(result.offset);
-      status.textContent = `Audio matched. Both angles share ${(range.end - range.start).toFixed(1)} seconds.`;
+      if (applyOffset(result.offset)) {
+        announceSync(`Audio matched. Both angles share ${(range.end - range.start).toFixed(1)} seconds.`);
+      }
     } else {
-      status.textContent = 'No clear audio match. Try clips with a shared sound or enter an offset.';
+      announceSync('No clear audio match. Align visually or enter an offset.');
     }
   } catch {
-    if (!signal.aborted) status.textContent = 'Could not read both audio tracks. Try an MP4 with audio or enter an offset.';
+    if (!signal.aborted) announceSync('Could not read both audio tracks. Align visually or enter an offset.');
   } finally {
     if (operation === current) {
       operation = null;
@@ -797,31 +1011,67 @@ async function align() {
   }
 }
 
+const visualSync = bindVisualSync({
+  videos, formatTime, frameDuration,
+  onOpen() {
+    if (!clipsReady() || exportJob) return false;
+    stop();
+    if (operation) {
+      cancelSync();
+      refreshSyncControls();
+      refreshEdit();
+      announceSync('Audio sync stopped. Align visually or run Auto-sync again.');
+    }
+    return true;
+  },
+  checkOffset(nextOffset) {
+    const nextRange = sharedRange(a.duration, b.duration, nextOffset);
+    const duration = nextRange.end - nextRange.start;
+    if (!hasUsableOverlap(nextRange)) {
+      return { canApply: false, message: 'These samples leave no usable shared playback. Pick another moment in both clips.' };
+    }
+    if (wouldClipSavedEdit(nextRange)) return { canApply: false, message: editTimingConflict };
+    return { canApply: true, message: `Overlap after alignment: ${formatTime(duration, 3)}` };
+  },
+  onApply(nextOffset, referenceTime) {
+    if (!applyOffset(nextOffset, referenceTime)) return false;
+    announceSync(`Visual alignment applied. Both angles share ${replayDuration().toFixed(1)} seconds.`);
+    return true;
+  },
+  onClose() {
+    videos.forEach((_, index) => drawThumbnail(index));
+  },
+});
+
 angles.forEach((angle, index) => {
   angle.querySelector('.cut').addEventListener('click', () => chooseAngle(index));
   angle.querySelector('input').addEventListener('change', event => {
     const file = event.currentTarget.files[0];
     event.currentTarget.value = '';
-    if (file) setSource(index, { file, name: file.name, url: URL.createObjectURL(file) });
-    credit.hidden = !sources.some(source => source && !source.file);
+    if (file) stageSources([{ index, file, name: file.name }]);
   });
 });
 
 demo.addEventListener('click', () => {
-  setSource(0, { name: 'Stage view', url: `${import.meta.env.BASE_URL}demo/camera-a.mp4` });
-  setSource(1, { name: 'Crowd view', url: `${import.meta.env.BASE_URL}demo/camera-b.mp4` });
-  credit.hidden = false;
+  stageSources([
+    { index: 0, name: 'Stage view', url: `${import.meta.env.BASE_URL}demo/camera-a.mp4` },
+    { index: 1, name: 'Crowd view', url: `${import.meta.env.BASE_URL}demo/camera-b.mp4` },
+  ]);
 });
 sync.addEventListener('click', align);
 play.addEventListener('click', togglePlay);
 // The exported slow section stretches the original audio, including its pitch.
 a.preservesPitch = false;
-record.addEventListener('click', () => {
+record.addEventListener('click', event => {
   if (rangePlayback) stop();
   recording = !recording;
   previewing = true;
   refreshTime();
   refreshEdit();
+  if (recording && cameraMode.getBoundingClientRect().top < 0) {
+    cameraMode.scrollIntoView({ block: 'start', behavior: 'instant' });
+    if (event.detail === 0) angles[0].querySelector('.cut').focus({ preventScroll: true });
+  }
 });
 preview.addEventListener('click', () => {
   if (rangePlayback) stop();
@@ -837,8 +1087,6 @@ undo.addEventListener('click', () => {
   clearDownload();
   announceRange('');
   announceSlow('');
-  constrainTrim();
-  constrainSlow();
   refreshRange();
   refreshSlow();
   previewing = true;
@@ -848,9 +1096,11 @@ undo.addEventListener('click', () => {
 });
 cutEditor.addEventListener('submit', event => {
   event.preventDefault();
-  const time = cutTime.valueAsNumber;
+  if (!selectedCut) return;
+  const entered = cutTime.valueAsNumber;
+  const time = entered === Number(selectedCut.time.toFixed(3)) ? selectedCut.time : entered;
   const angle = Number(cutAngle.value);
-  if (selectedCut && (selectedCut.time !== time || selectedCut.angle !== angle)) {
+  if (selectedCut.time !== time || selectedCut.angle !== angle) {
     updateSelectedCut({ time, angle });
   }
 });
@@ -867,16 +1117,20 @@ rangeForm.addEventListener('submit', event => {
 });
 markIn.addEventListener('click', () => markRangePoint('in'));
 markOut.addEventListener('click', () => markRangePoint('out'));
-playRange.addEventListener('click', () => {
-  playSelection(false);
+playRange.addEventListener('click', event => {
+  playSelection(false, event.detail === 0);
 });
-loopRange.addEventListener('click', () => {
+loopRange.addEventListener('click', event => {
   if (rangePlayback?.loop) stop();
-  else playSelection(true);
+  else playSelection(true, event.detail === 0);
 });
-function playSelection(loop) {
+function playSelection(loop, focusTransport) {
   previewing = true;
   const start = range.start + trim.start;
+  if (screen.getBoundingClientRect().top < 0 || play.getBoundingClientRect().bottom > window.innerHeight) {
+    screen.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }
+  if (focusTransport) play.focus({ preventScroll: true });
   startPlayback(start, { start, end: range.start + trimEnd(), loop });
   refreshEdit();
 }
@@ -903,21 +1157,6 @@ slowForm.addEventListener('submit', event => {
 removeSlow.addEventListener('click', () => setSlow(null));
 resetRange.addEventListener('click', () => setTrim(0, null));
 exportButton.addEventListener('click', startExport);
-a.addEventListener('ended', finishIfAtEnd);
-a.addEventListener('timeupdate', () => {
-  if (!a.paused && !a.seeking) finishIfAtEnd();
-});
-b.addEventListener('ended', () => {
-  // The follower can run ahead when the reference buffers or a tab is throttled.
-  if (a.paused || finishIfAtEnd()) return;
-  const attempt = playback;
-  b.currentTime = Math.max(0, a.currentTime - offset);
-  b.play().catch(() => {
-    if (attempt !== playback) return;
-    stop();
-    status.textContent = 'Angle 2 stopped early. Press Play to resume both angles.';
-  });
-});
 timeline.addEventListener('input', () => seek(range.start + Number(timeline.value)));
 timeline.addEventListener('keydown', event => {
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
@@ -940,14 +1179,14 @@ offsetInput.addEventListener('change', () => {
     offsetInput.value = offset.toFixed(3);
     return;
   }
-  applyOffset(next);
-  status.textContent = hasOverlap() ? 'Manual offset applied.' : 'This offset leaves no shared playback time.';
+  if (!applyOffset(next)) return;
+  announceSync(hasOverlap() ? 'Manual offset applied.' : 'This offset leaves no shared playback time.');
 });
 earlier.addEventListener('click', () => nudgeOffset(-1));
 later.addEventListener('click', () => nudgeOffset(1));
 document.addEventListener('keydown', event => {
-  if (event.repeat || event.metaKey || event.altKey || event.ctrlKey ||
-      event.target.closest('input, textarea, select, [contenteditable]')) return;
+  if (visualSync.active || event.repeat || event.metaKey || event.altKey || event.ctrlKey ||
+      (event.target !== timeline && event.target.closest('input, textarea, select, [contenteditable]'))) return;
   if (event.code === 'Space' && hasOverlap() && !event.target.closest('button, a')) {
     event.preventDefault();
     togglePlay();
@@ -955,7 +1194,7 @@ document.addEventListener('keydown', event => {
   if (event.key === '1') chooseAngle(0);
   if (event.key === '2') chooseAngle(1);
   if (!hasOverlap()) return;
-  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+  if (!event.defaultPrevented && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
     event.preventDefault();
     stepFrame(event.key === 'ArrowLeft' ? -1 : 1);
   }
