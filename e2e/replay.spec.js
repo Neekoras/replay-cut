@@ -94,6 +94,7 @@ test('recovers from no overlap and matches local files in reverse order', async 
 
   await page.getByLabel('Choose clip for angle 1').setInputFiles(crowd);
   await page.getByLabel('Choose clip for angle 2').setInputFiles(stage);
+  await expect(page.locator('.angle .clip-name')).toHaveText(['camera-b.mp4', 'camera-a.mp4']);
   await expect(page.getByRole('status')).toContainText('Audio matched.');
   expect(Math.abs(Number(await offset.inputValue()) - 2.54)).toBeLessThan(0.06);
   await expect(page.getByText('Demo footage:')).toBeHidden();

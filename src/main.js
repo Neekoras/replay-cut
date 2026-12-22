@@ -1,4 +1,5 @@
 import './style.css';
+import { loadModule } from './load-module.js';
 import { SAMPLE_RATE, sharedRange } from './sync.js';
 import { angleAt, insertCut, removeRedundantCuts, REPLAY_FRAME_RATE } from './cuts.js';
 import { replaySections } from './timing.js';
@@ -9,10 +10,15 @@ const get = selector => document.querySelector(selector);
 let a = get('#video-a');
 let b = get('#video-b');
 const screen = get('.screen');
+const setup = get('#setup');
+const pickers = [...setup.querySelectorAll('button')];
 const empty = get('#empty');
 const viewLabel = get('#view-label');
 const angles = [...document.querySelectorAll('.angle')];
 const cameraMode = get('#camera-mode');
+const cameraHeading = get('.aside-heading');
+const editActions = get('.edit-actions');
+const stacked = matchMedia('(max-width: 830px)');
 const play = get('#play');
 const sound = get('#sound');
 const timeline = get('#timeline');
@@ -28,6 +34,7 @@ const credit = get('#credit');
 const record = get('#record');
 const preview = get('#preview');
 const undo = get('#undo');
+const redo = get('#redo');
 const exportButton = get('#export');
 const download = get('#download');
 const cutList = get('#cut-list');
@@ -40,7 +47,16 @@ const cutForward = get('#cut-forward');
 const deleteCut = get('#delete-cut');
 const editHint = get('#edit-hint');
 const exportStatus = get('#export-status');
+const exportSummary = get('#export-summary');
+const frameChoice = get('#frame-choice');
+const exportShape = get('#export-shape');
+const frameSize = () => exportShape.value === 'portrait' ? { width: 720, height: 1280 } : { width: 1280, height: 720 };
+const audioChoice = get('#audio-choice');
+const silentExport = get('#silent-export');
+const audioNote = get('#audio-note');
+const renderProgress = get('#render-progress');
 const precision = get('#precision');
+const encoderWarning = get('#encoder-warning');
 const timelineEdits = get('#timeline-edits');
 const rangeTrack = get('#range-track');
 const rangeStrip = get('#range-strip');
@@ -84,6 +100,7 @@ const hasUsableOverlap = ({ start, end }) => end - start >= minimumOverlap - tim
 const editTimingConflict = 'This alignment would put a saved cut, range, or undo step outside shared playback. Choose samples that keep those moments in both clips.';
 
 let offset = 0;
+let manualAlignment = false;
 let range = { start: 0, end: 0 };
 let operation = null;
 let frame = 0;
@@ -91,9 +108,11 @@ let playback = 0;
 let cuts = [];
 let selectedCut = null;
 let history = [];
+let future = [];
 let recording = false;
 let previewing = false;
 let exportJob = null;
+let renderNumber = 0;
 let trim = { start: 0, end: null };
 let rangePlayback = null;
 let slow = null;
@@ -150,12 +169,22 @@ function chooseAngle(index) {
   refreshEdit();
 }
 
-function announceExport(message) {
+function announceExport(message, percent = null) {
+  renderProgress.hidden = percent === null;
+  if (percent !== null) renderProgress.setAttribute('value', percent);
   exportStatus.hidden = !message;
-  exportStatus.textContent = message;
+  exportStatus.classList.toggle('single-digit', percent !== null && percent < 10);
+  if (exportStatus.textContent !== message) exportStatus.textContent = message;
 }
 
 function refreshStatus() {
+  pickers.forEach((button, index) => {
+    const checking = [...pendingSources].some(request => request.clips.some(clip => clip.index === index));
+    const name = angles[index].querySelector('.clip-name').textContent;
+    const label = checking ? 'Checking…' : sourceErrors[index] ? 'Try again' : sources[index]?.ready ? name : 'Choose clip';
+    button.querySelector('span').textContent = label;
+    button.title = sources[index]?.ready ? name : '';
+  });
   const loading = [...pendingSources].map(request => request.label);
   const errors = sourceErrors.filter(Boolean);
   const message = [...loading, ...errors, loading.length ? '' : syncMessage].filter(Boolean).join(' ');
@@ -167,7 +196,38 @@ function announceSync(message) {
   refreshStatus();
 }
 
+const movieReview = get('#movie-review');
+const movie = movieReview.querySelector('video');
+const movieError = movieReview.querySelector('p');
+const reviewButton = document.createElement('button');
+reviewButton.type = 'button';
+reviewButton.textContent = 'Watch MP4';
+reviewButton.hidden = true;
+reviewButton.setAttribute('aria-haspopup', 'dialog');
+download.after(reviewButton);
+reviewButton.addEventListener('click', () => {
+  stop();
+  movieError.hidden = true;
+  movie.hidden = false;
+  movie.src = download.href;
+  movieReview.showModal();
+});
+movie.addEventListener('error', () => {
+  if (!movieReview.open) return;
+  movieReview.querySelector('button').focus();
+  movie.hidden = true;
+  movieError.hidden = false;
+});
+movieReview.addEventListener('close', () => {
+  if (movieReview.open) return;
+  movie.pause();
+  movie.removeAttribute('src');
+  movie.load();
+});
+
 function clearDownload() {
+  if (movieReview.open) movieReview.close();
+  reviewButton.hidden = true;
   if (download.hasAttribute('href')) URL.revokeObjectURL(download.href);
   download.removeAttribute('href');
   download.hidden = true;
@@ -208,11 +268,15 @@ function drawRange(start, end) {
 function refreshRange() {
   rangeIn.value = trim.start.toFixed(3);
   rangeOut.value = trimEnd().toFixed(3);
+  refreshRangeDuration();
+  drawRange(trim.start, trimEnd());
+}
+
+function refreshRangeDuration() {
   const sourceLength = trimmedDuration();
   const outputLength = outputDuration();
   rangeDuration.textContent = `${formatTime(sourceLength, 3)} selected${outputLength > sourceLength + 1e-9
     ? ` · ${formatTime(outputLength, 3)} output` : ''}`;
-  drawRange(trim.start, trimEnd());
 }
 
 function setTrim(start, end) {
@@ -237,10 +301,16 @@ function setTrim(start, end) {
   refreshEdit();
 }
 
+let slowDefaults = [];
+function slowValues() {
+  return [slowStart.valueAsNumber, slowEnd.valueAsNumber, slowRate.value];
+}
+
 function refreshSlow() {
   slowStart.value = (slow?.start ?? trim.start).toFixed(3);
   slowEnd.value = (slow?.end ?? Math.min(trim.start + 1, trimEnd())).toFixed(3);
   slowRate.value = slow?.rate ?? 0.5;
+  slowDefaults = slowValues();
   slowSummary.textContent = slow ? `${slow.rate}× · ${formatTime(slow.start, 3)}–${formatTime(slow.end, 3)}` : '';
   slowTrack.hidden = !slow || !hasOverlap();
   if (slow) placeStrip(slowStrip, slow.start, slow.end);
@@ -266,28 +336,129 @@ function setSlow(next) {
   }
   announceSlow('');
   refreshSlow();
-  refreshRange();
+  refreshRangeDuration();
   refreshEdit();
 }
 
+function placeRecordButton() {
+  const nearCameras = recording && stacked.matches;
+  if (nearCameras === (record.parentElement === cameraHeading)) return;
+  const focused = document.activeElement === record;
+  if (nearCameras) cameraHeading.append(record);
+  else editActions.prepend(record);
+  if (focused) record.focus({ preventScroll: true });
+}
+stacked.addEventListener('change', placeRecordButton);
+
+function warnBeforeLeaving(event) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+exportShape.addEventListener('change', () => {
+  clearDownload();
+  checkEncoder();
+  refreshEdit();
+});
+
+silentExport.addEventListener('change', () => {
+  clearDownload();
+  refreshEdit();
+});
+
+const pendingEdits = get('#pending-edits');
+let interruptedDraft = '';
+
+function hasCutDraft() {
+  return selectedCut && (cutTime.valueAsNumber !== Number(selectedCut.time.toFixed(3)) ||
+    Number(cutAngle.value) !== selectedCut.angle);
+}
+
+function allowCutChange(action) {
+  return !hasCutDraft() || window.confirm(`${action}? This discards the unsaved cut time and camera changes. Cancel to keep editing.`);
+}
+
+function hasRangeDraft() {
+  return rangeIn.valueAsNumber !== Number(trim.start.toFixed(3)) ||
+    rangeOut.valueAsNumber !== Number(trimEnd().toFixed(3));
+}
+
+function hasSlowDraft() {
+  return slowValues().some((v, i) => v !== slowDefaults[i]);
+}
+
+function draftActions({ details = false } = {}) {
+  const actions = [];
+  if (hasOverlap()) {
+    if (hasRangeDraft()) {
+      actions.push(details ? `Range: ${rangeIn.value || '—'} to ${rangeOut.value || '—'} s` : 'Apply range');
+    }
+    if (hasSlowDraft()) {
+      actions.push(details ? `Slow motion: ${slowStart.value || '—'} to ${slowEnd.value || '—'} s at ${slowRate.value}×` : 'Apply slow motion');
+    }
+    if (hasCutDraft()) {
+      actions.push(details ? `Cut: ${cutTime.value || '—'} s, Angle ${Number(cutAngle.value) + 1}` : 'Save cut');
+    }
+  }
+  return actions;
+}
+
+function describeDrafts() {
+  const drafts = draftActions();
+  if (interruptedDraft || drafts.length || manualAlignment || history.length || cuts.length || hasTrim(trim) || slow || exportJob || !download.hidden) {
+    window.addEventListener('beforeunload', warnBeforeLeaving);
+  } else {
+    window.removeEventListener('beforeunload', warnBeforeLeaving);
+  }
+  const actions = recording || operation || exportJob ? [] : drafts;
+  const message = actions.length ? `Before exporting, use ${actions.join(', ')} to include these changes.${download.hidden ? '' : ' Watch and Download still use the last export.'}` : interruptedDraft;
+  if (pendingEdits.textContent !== message) pendingEdits.textContent = message;
+  const descriptions = [!exportSummary.hidden && exportSummary.id, message && pendingEdits.id].filter(Boolean);
+  if (descriptions.length) exportButton.setAttribute('aria-describedby', descriptions.join(' '));
+  else exportButton.removeAttribute('aria-describedby');
+  for (const control of [download, reviewButton]) {
+    if (message) control.setAttribute('aria-describedby', pendingEdits.id);
+    else control.removeAttribute('aria-describedby');
+  }
+}
+for (const form of [rangeForm, slowForm, cutEditor]) form.addEventListener('input', describeDrafts);
+
 function refreshEdit() {
+  refreshSyncControls();
   const ready = hasOverlap() && !operation && !exportJob;
   alignVisually.disabled = !clipsReady() || !!exportJob;
   earlier.disabled = later.disabled = !clipsReady() || !!operation || !!exportJob;
   record.disabled = !ready;
   preview.disabled = !ready || !cuts.length || recording;
   undo.disabled = !ready || !history.length;
+  redo.disabled = !ready || !future.length;
   const tooLong = outputDuration() > exportLimit + 1e-9;
+  frameChoice.hidden = audioChoice.hidden = !hasOverlap();
+  exportShape.disabled = !ready || recording;
+  const { width, height } = frameSize();
+  const missingAudio = sources[0]?.hasAudio === false;
+  silentExport.closest('label').hidden = missingAudio;
+  silentExport.disabled = !ready || recording || missingAudio;
+  audioNote.textContent = missingAudio ? 'Silent MP4: Angle 1 has no audio track.'
+    : silentExport.checked ? 'The MP4 will have no audio track.'
+    : 'The MP4 uses Angle 1 audio when available, even if the preview is muted.';
   exportButton.disabled = !exportJob && (!ready || tooLong || recording);
   exportButton.textContent = exportJob ? 'Cancel export' : 'Export MP4';
+  exportSummary.hidden = !hasOverlap() || !!exportJob || recording || !download.hidden;
+  exportSummary.textContent = tooLong && trimmedDuration() > exportLimit + 1e-9
+    ? 'Shorten the export range until the output is 60 seconds or less.'
+    : tooLong ? 'Slow motion puts the output over 60 seconds. Shorten the range, increase the speed, or remove slow motion.'
+    : `Starts on Angle ${angleAt(cuts, trim.start + 1e-9) + 1} · ${outputDuration().toFixed(2)} s · ${width}×${height}`;
   record.textContent = recording ? 'Stop recording' : 'Record cuts';
   record.setAttribute('aria-pressed', recording);
+  placeRecordButton();
   preview.setAttribute('aria-pressed', previewing && !recording);
   const mode = recording ? 'Recording: Choose an angle to save a switch.' : 'Camera buttons preview only.';
   cameraMode.hidden = !hasOverlap();
   cameraMode.dataset.recording = recording;
   if (cameraMode.textContent !== mode) cameraMode.textContent = mode;
   cutEditor.hidden = !ready || recording || !selectedCut || selectedCut.time >= replayDuration();
+  describeDrafts();
   precision.hidden = timelineEdits.hidden = rangePanel.hidden = slowPanel.hidden = !hasOverlap();
   stepBack.disabled = stepForward.disabled = !ready;
   for (const control of [...rangeForm.elements, ...slowForm.elements, markIn, markOut, playRange, loopRange,
@@ -298,13 +469,14 @@ function refreshEdit() {
   resetRange.disabled ||= trim.start === 0 && trim.end === null;
   removeSlow.disabled ||= !slow;
   editHint.textContent = recording ? 'Choose an angle or press 1 or 2 to save a switch here.'
-    : tooLong ? 'Set an export range and speed that render to 60 seconds or less.'
+    : tooLong ? 'Check the output duration in Export range.'
     : previewing && cuts.length ? 'Previewing the saved edit. Select a switch to change it.'
-    : cuts.length ? 'Preview your edit or export it with audio from Angle 1.'
+    : cuts.length ? 'Preview the saved switches before exporting.'
     : 'Record your angle switches to make a replay you can share.';
 }
 
 function rememberEdit() {
+  future = [];
   history.push({ cuts, trim, slow });
 }
 
@@ -346,15 +518,18 @@ function markSelectedCut() {
   }
 }
 
-function selectCut(cut) {
+function selectCut(cut, moving = false) {
+  const changed = cut !== selectedCut;
+  if ((moving || changed) && !allowCutChange(moving ? 'Move the saved cut' : 'Select another cut')) return false;
   if (!recording) stop();
   selectedCut = cut;
   markSelectedCut();
-  refreshCutFields();
+  if (changed || moving) refreshCutFields();
   previewing = true;
   seek(range.start + cut.time);
   showAngle(cut.angle);
   refreshEdit();
+  return true;
 }
 
 function cutLimits(cut) {
@@ -392,14 +567,27 @@ function createCutMarker(cut) {
   const constrain = position => constrainCutMove(cut, position, milliseconds(position));
   const commit = position => {
     if (marker.disabled || position === cut.time) return;
-    selectCut(cut);
+    if (!selectCut(cut, true)) {
+      place(cut.time);
+      return;
+    }
     updateSelectedCut({ ...cut, time: position });
     cutTrack.children[cuts.indexOf(selectedCut)]?.focus({ preventScroll: true });
   };
   place(cut.time);
-  bindTimelineDrag(marker, cutTrack, { getTime: () => cut.time, getDuration: replayDuration, constrain, update, commit });
+  // A canceled drag can still produce a click on the original marker.
+  let dragged = false;
+  marker.addEventListener('pointerdown', () => { dragged = false; });
+  bindTimelineDrag(marker, cutTrack, { getTime: () => cut.time, getDuration: replayDuration, constrain, update,
+    commit(position) {
+      dragged = true;
+      commit(position);
+    },
+  });
   bindHandleKeys(marker, direction => commit(constrainCutMove(cut, cut.time + direction * frameDuration)));
-  marker.addEventListener('click', () => selectCut(cut));
+  marker.addEventListener('click', event => {
+    if (!dragged || event.detail === 0) selectCut(cut);
+  });
   return marker;
 }
 
@@ -452,7 +640,9 @@ function refreshCutFields() {
 function nudgeCut(direction) {
   if (cutEditor.hidden) return;
   const bounded = constrainCutMove(selectedCut, selectedCut.time + direction * frameDuration);
-  if (bounded !== selectedCut.time) updateSelectedCut({ ...selectedCut, time: bounded });
+  if (bounded !== selectedCut.time && allowCutChange('Move the saved cut')) {
+    updateSelectedCut({ ...selectedCut, time: bounded });
+  }
 }
 
 function stepFrame(direction) {
@@ -486,8 +676,10 @@ async function startExport() {
   }
   if (exportButton.disabled) return;
   stop();
-  clearDownload();
+  reviewButton.disabled = true;
   const settings = {
+    ...frameSize(),
+    silent: silentExport.checked,
     sources: [...sources], offset, cuts, overlapStart: range.start,
     sections: replaySections(trim.start, trimEnd(), slow),
   };
@@ -497,17 +689,31 @@ async function startExport() {
   refreshEdit();
   announceExport('Preparing MP4…');
   try {
-    const { exportReplay } = await import('./export.js');
+    const { exportReplay } = await loadModule(() => import('./export.js'), signal);
     const result = await exportReplay({ ...settings, signal,
-      onProgress: progress => announceExport(`Rendering MP4… ${Math.round(progress * 100)}%`),
+      onProgress: progress => {
+        if (exportJob !== job || signal.aborted) return;
+        const percent = Math.floor(progress * 100);
+        announceExport(`Rendering MP4… ${percent}%`, percent);
+      },
     });
     signal.throwIfAborted();
-    download.href = URL.createObjectURL(result);
+    // Keep a finished render available until its replacement is actually ready.
+    const nextUrl = URL.createObjectURL(result);
+    const stamp = new Date().toISOString().replace(/[-:.]/g, '');
+    clearDownload();
+    download.download = `replay-cut-${stamp}-${++renderNumber}.mp4`;
+    download.href = nextUrl;
+    movieReview.classList.toggle('portrait', settings.height > settings.width);
+    encoderWarning.hidden = true;
     download.hidden = false;
+    reviewButton.hidden = false;
     announceExport('MP4 ready to download.');
   } catch (error) {
-    announceExport(signal.aborted ? 'Export canceled.' : `Could not export: ${error.message}`);
+    const message = signal.aborted ? 'Export canceled.' : `Could not export: ${error.message}`;
+    announceExport(download.hidden ? message : `${message} Previous MP4 still available.`);
   } finally {
+    reviewButton.disabled = false;
     exportJob = null;
     refreshEdit();
   }
@@ -547,48 +753,62 @@ function positionVideos(referenceTime) {
   refreshTime(clamp(referenceTime - range.start, 0, replayDuration()));
 }
 
-function refresh() {
+function refresh({ playbackFailed = false } = {}) {
   const ready = clipsReady();
   const available = hasOverlap();
   refreshSyncControls();
-  play.disabled = sound.disabled = timeline.disabled = !available;
+  play.disabled = timeline.disabled = !available;
+  sound.disabled = !available || sources[0]?.hasAudio === false;
+  get('#silent-replay').hidden = sources[0]?.hasAudio !== false;
   timeline.max = available ? range.end - range.start : 1;
   screen.dataset.ready = available;
-  empty.hidden = available;
+  const focusSetup = setup.contains(document.activeElement);
+  setup.hidden = ready;
+  empty.hidden = !ready || available;
   viewLabel.hidden = !available;
-  empty.textContent = ready ? 'No shared playback. Align visually or adjust the offset.' : 'Load the demo or choose two clips of the same moment.';
   angles.forEach(angle => { angle.querySelector('.cut').disabled = !available; });
-  renderCuts();
-  refreshRange();
-  refreshSlow();
+  if (playbackFailed) {
+    cutList.hidden = cutTrack.hidden = true;
+  } else {
+    renderCuts();
+    refreshRange();
+    refreshSlow();
+  }
   refreshEdit();
   refreshTime();
+  if (ready && focusSetup) (available ? play : alignVisually).focus();
 }
 
 function refreshSyncControls() {
-  offsetInput.disabled = sync.disabled = !clipsReady() || !!operation;
+  offsetInput.disabled = sync.disabled = !clipsReady() || !!operation || !!exportJob;
 }
 
 const hasTrim = trim => trim.start !== 0 || trim.end !== null;
 
-function wouldClipSavedEdit(nextRange) {
+function wouldClipSavedEdit(nextRange, edits = [{ cuts, trim, slow }, ...history]) {
   const usable = hasUsableOverlap(nextRange);
   const inside = time => usable && range.start + time >= nextRange.start - timingEpsilon &&
     range.start + time <= nextRange.end + timingEpsilon;
   const insideSpan = (start, end) => inside(start) && inside(end);
-  return [{ cuts, trim, slow }, ...history].some(edit =>
+  return edits.some(edit =>
     edit.cuts.some(cut => !inside(cut.time) || range.start + cut.time >= nextRange.end - timingEpsilon) ||
     (hasTrim(edit.trim) && !insideSpan(edit.trim.start, edit.trim.end ?? replayDuration())) ||
     (edit.slow && !insideSpan(edit.slow.start, edit.slow.end))
   );
 }
 
-function applyOffset(nextOffset, referenceTime = null) {
+function applyOffset(nextOffset, referenceTime = null, { manual = true, newClips = false } = {}) {
   const nextRange = sharedRange(a.duration, b.duration, nextOffset);
   const rangeChanged = nextRange.start !== range.start || nextRange.end !== range.end;
   if (rangeChanged && wouldClipSavedEdit(nextRange)) {
     offsetInput.value = offset.toFixed(3);
     announceSync(editTimingConflict);
+    return false;
+  }
+  if (!newClips && rangeChanged && draftActions().length &&
+      !window.confirm('This alignment changes the overlap. Discard unapplied edits and use it? Cancel to keep editing.')) {
+    offsetInput.value = offset.toFixed(3);
+    announceSync('Kept the current alignment and unapplied edits.');
     return false;
   }
   stop();
@@ -610,11 +830,17 @@ function applyOffset(nextOffset, referenceTime = null) {
     ({ cuts, trim, slow } = rebase({ cuts, trim, slow }));
     selectedCut = cuts[selectedIndex] ?? null;
     history = history.map(rebase);
+    // Redo pops from the end. Keep reachable steps, but never skip a lost step.
+    const blocked = future.findLastIndex(edit => wouldClipSavedEdit(nextRange, [edit]));
+    future = future.slice(blocked + 1).map(rebase);
   }
+  manualAlignment = manual;
   offset = nextOffset;
   offsetInput.value = offset.toFixed(3);
   range = nextRange;
-  refresh();
+  // A retry with the same overlap needs no field reset. New clips always do.
+  if (newClips || rangeChanged) refresh();
+  else refreshEdit();
   seek(Math.max(range.start, Math.min(range.end, referenceTime ?? range.start)));
   return true;
 }
@@ -740,6 +966,20 @@ function sourceError(clip, reason) {
   return `${problem} Try an H.264 MP4.${retained}`;
 }
 
+function confirmReplacement(clips) {
+  const losses = [];
+  if (interruptedDraft || draftActions().length) losses.push('Unapplied edits will be cleared.');
+  if (visualSync.active || manualAlignment || cuts.length || history.length || hasTrim(trim) || slow) {
+    losses.push('Your edit and alignment will be cleared.');
+  }
+  if (future.length) losses.push('Redo history will be cleared.');
+  if (exportJob) losses.push('The current export will stop.');
+  if (!download.hidden) losses.push('The MP4 download link will be removed.');
+  if (!losses.length) return true;
+  const action = clips.length === 2 ? 'Replace both clips with the demo' : `Replace Angle ${clips[0].index + 1}`;
+  return window.confirm(`${action}? ${losses.join(' ')} Cancel to keep your replay.`);
+}
+
 function stageSources(choices) {
   const indices = choices.map(clip => clip.index);
   // The latest choice wins for each angle. The demo is a single request for both angles.
@@ -792,12 +1032,28 @@ function stageSources(choices) {
       clip.ready = true;
       clearTimeout(clip.timeout);
       if (clips.every(clip => clip.ready && !clip.video.error)) {
+        // Firefox can deliver another media event inside the native confirmation.
+        if (request.deciding) return;
+        request.deciding = true;
+        const accepted = confirmReplacement(clips);
+        if (signal.aborted) return;
+        if (!accepted) {
+          finishSourceRequest(request);
+          refreshStatus();
+          return;
+        }
         finishSourceRequest(request, true);
         commitSources(clips);
       }
     };
     clip.timeout = setTimeout(() => reject('timeout'), sourceLoadTimeout);
-    video.addEventListener('loadedmetadata', checkMetadata, { signal });
+    video.addEventListener('loadedmetadata', () => {
+      if (!checkMetadata() || clip.probeStart === undefined) return;
+      // Metadata preload may not deliver a first frame until a seek is requested.
+      clip.clockProbes = [Math.min(0.25, (video.duration + clip.probeStart) / 2), clip.probeStart];
+      clip.clockTarget = clip.clockProbes[0];
+      video.currentTime = clip.clockTarget;
+    }, { signal });
     video.addEventListener('loadeddata', checkFrame, { signal });
     video.addEventListener('canplay', checkFrame, { signal });
     video.addEventListener('error', () => reject(), { signal });
@@ -805,7 +1061,8 @@ function stageSources(choices) {
       try {
         if (clip.file) {
           const { normalizeSourceClock } = await import('./source-clock.js');
-          const { file, audioStart = 0, videoStart = 0 } = await normalizeSourceClock(clip.file, signal);
+          const { file, audioStart = 0, videoStart = 0, hasAudio } = await normalizeSourceClock(clip.file, signal);
+          clip.hasAudio = hasAudio;
           if (signal.aborted) return;
           // WebKit can pass a staged seek and then clamp the same seek after
           // the clip is committed. Keep the current edit for known unsafe gaps.
@@ -820,7 +1077,14 @@ function stageSources(choices) {
             Object.assign(clip, { url, file });
           }
           const trackGap = Math.max(audioStart, videoStart > frameDuration ? videoStart : 0);
-          if (trackGap > 0.002) {
+          if (webkit) {
+            // Eager local blob loading can fail on the first seek in WebKit.
+            // Prove the staged decoder can also seek back before replacing an angle.
+            video.preload = 'metadata';
+            // With AAC priming, WebKit may clamp zero to the first video sample.
+            clip.probeStart = Math.max(0, videoStart);
+            video.addEventListener('seeked', checkFrame, { signal });
+          } else if (trackGap > 0.002) {
             clip.clockProbes = [Math.min(0.25, trackGap / 2), 0];
             video.addEventListener('seeked', checkFrame, { signal });
           }
@@ -836,7 +1100,29 @@ function stageSources(choices) {
   }
 }
 
+let encoderProbe = 0;
+async function checkEncoder() {
+  // Keep this hint independent of the export library's cached encoder decisions.
+  const probe = ++encoderProbe;
+  encoderWarning.hidden = true;
+  if (typeof VideoEncoder === 'undefined') {
+    encoderWarning.hidden = false;
+    return;
+  }
+  try {
+    const profiles = ['avc1.42E01F', 'avc1.4D401F', 'avc1.64001F'];
+    const results = await Promise.all(profiles.map(codec => VideoEncoder.isConfigSupported({
+      codec, ...frameSize(), framerate: REPLAY_FRAME_RATE, bitrate: 5_000_000,
+    })));
+    if (probe === encoderProbe && download.hidden) encoderWarning.hidden = results.some(result => result.supported);
+  } catch {
+    // An inconclusive probe leaves the real export check in charge.
+  }
+}
+
 function commitSources(clips) {
+  interruptedDraft = '';
+  manualAlignment = false;
   visualSync.close();
   stop();
   cancelSync();
@@ -845,12 +1131,13 @@ function commitSources(clips) {
   cuts = [];
   selectedCut = null;
   history = [];
+  future = [];
   trim = { start: 0, end: null };
   slow = null;
   announceRange('');
   announceSlow('');
   recording = previewing = false;
-  for (const { index, name, url, file, video, audioStartsLate } of clips) {
+  for (const { index, name, url, file, video, audioStartsLate, hasAudio } of clips) {
     const previous = sources[index];
     const oldVideo = videos[index];
     previous?.controller.abort();
@@ -861,7 +1148,7 @@ function commitSources(clips) {
     unloadClip(oldVideo, previous);
     videos[index] = video;
     [a, b] = videos;
-    const source = { url, file, index, audioStartsLate, controller: new AbortController(), ready: true };
+    const source = { url, file, index, audioStartsLate, hasAudio, controller: new AbortController(), ready: true };
     sources[index] = source;
     const angle = angles[index];
     const canvas = angle.querySelector('canvas');
@@ -873,7 +1160,8 @@ function commitSources(clips) {
   credit.hidden = !sources.some(source => source && !source.file);
 
   if (clipsReady()) {
-    applyOffset(0);
+    checkEncoder();
+    applyOffset(0, null, { manual: false, newClips: true });
     showAngle(0);
     align();
   } else {
@@ -901,14 +1189,17 @@ function bindClip(video, source) {
   }
   video.addEventListener('error', () => {
     if (!video.error) return;
+    const drafts = draftActions({ details: true });
+    if (drafts.length) interruptedDraft = `Unapplied edits before playback stopped: ${drafts.join(' · ')}.`;
     source.ready = false;
-    source.error = sourceError(source);
+    source.error = `Angle ${index + 1} stopped playing. Choose a replacement clip or reload the demo.`;
     visualSync.close();
     stop();
+    recording = false;
     cancelSync();
     exportJob?.abort();
-    clearDownload();
-    refresh();
+    if (!download.hidden && !exportJob) announceExport('Previous MP4 still available.');
+    refresh({ playbackFailed: true });
     announceSync(source.error);
   }, { signal });
   if (index === 0) {
@@ -988,14 +1279,14 @@ async function align() {
   operation = current;
   const { signal } = current;
   announceSync('Listening for matching audio…');
-  refresh();
+  refreshEdit();
 
   try {
     const samples = await Promise.all(sources.map(source => decode(source, signal)));
     const result = await matchInWorker(samples, signal);
     if (signal.aborted) return;
     if (result.matched) {
-      if (applyOffset(result.offset)) {
+      if (applyOffset(result.offset, null, { manual: false })) {
         announceSync(`Audio matched. Both angles share ${(range.end - range.start).toFixed(1)} seconds.`);
       }
     } else {
@@ -1006,7 +1297,7 @@ async function align() {
   } finally {
     if (operation === current) {
       operation = null;
-      refresh();
+      refreshEdit();
     }
   }
 }
@@ -1044,6 +1335,7 @@ const visualSync = bindVisualSync({
 });
 
 angles.forEach((angle, index) => {
+  pickers[index].addEventListener('click', () => angle.querySelector('input').click());
   angle.querySelector('.cut').addEventListener('click', () => chooseAngle(index));
   angle.querySelector('input').addEventListener('change', event => {
     const file = event.currentTarget.files[0];
@@ -1068,9 +1360,21 @@ record.addEventListener('click', event => {
   previewing = true;
   refreshTime();
   refreshEdit();
-  if (recording && cameraMode.getBoundingClientRect().top < 0) {
+  if (recording && stacked.matches) {
+    const bottom = angles[1].querySelector('.cut').getBoundingClientRect().bottom;
+    const top = screen.getBoundingClientRect().top;
+    // Fit the viewer and both cameras together. On shorter screens keep the
+    // transport in reach even if the top of the picture has to scroll away.
+    const delta = Math.min(play.getBoundingClientRect().top, Math.max(top, bottom - innerHeight + 8));
+    window.scrollBy({ top: delta, behavior: 'instant' });
+    if (event.detail === 0) angles[0].querySelector('.cut').focus({ preventScroll: true });
+  } else if (recording && cameraMode.getBoundingClientRect().top < 0) {
     cameraMode.scrollIntoView({ block: 'start', behavior: 'instant' });
     if (event.detail === 0) angles[0].querySelector('.cut').focus({ preventScroll: true });
+  } else if (!recording && stacked.matches && event.detail === 0) {
+    const box = play.getBoundingClientRect();
+    if (box.top < 0 || box.bottom > innerHeight) screen.scrollIntoView({ block: 'start', behavior: 'instant' });
+    play.focus({ preventScroll: true });
   }
 });
 preview.addEventListener('click', () => {
@@ -1079,21 +1383,46 @@ preview.addEventListener('click', () => {
   refreshTime();
   refreshEdit();
 });
-undo.addEventListener('click', () => {
-  const previous = history.pop();
-  if (rangePlayback || previous.slow !== slow) stop();
-  ({ cuts, trim, slow } = previous);
-  selectedCut = null;
+undo.addEventListener('click', () => restoreEdit(history, future));
+redo.addEventListener('click', () => restoreEdit(future, history));
+
+function restoreEdit(from, to) {
+  const previous = from.at(-1);
+  // Realignment can recreate equivalent snapshots with new object identities.
+  const rangeChanged = trim.start !== previous.trim.start || trim.end !== previous.trim.end;
+  const speedChanged = slow?.start !== previous.slow?.start || slow?.end !== previous.slow?.end ||
+    slow?.rate !== previous.slow?.rate;
+  const cutsChanged = cuts.length !== previous.cuts.length || cuts.some((cut, i) =>
+    cut.time !== previous.cuts[i].time || cut.angle !== previous.cuts[i].angle);
+  const action = from === history ? 'Undo' : 'Redo';
+  if (cutsChanged && !allowCutChange(action)) return;
+  if (rangeChanged && hasRangeDraft() && !window.confirm(`${action} the range change? This discards the unapplied In and Out values. Cancel to keep editing.`)) return;
+  if (speedChanged && hasSlowDraft() && !window.confirm(`${action} the speed change? This discards the unapplied slow motion settings. Cancel to keep editing.`)) return;
+
+  from.pop();
+  to.push({ cuts, trim, slow });
+  if (rangePlayback || speedChanged) stop();
   clearDownload();
-  announceRange('');
-  announceSlow('');
-  refreshRange();
-  refreshSlow();
+  if (cutsChanged) {
+    cuts = previous.cuts;
+    selectedCut = null;
+    renderCuts();
+  }
+  if (rangeChanged) {
+    trim = previous.trim;
+    announceRange('');
+    refreshRange();
+  }
+  if (speedChanged || (rangeChanged && !slow && !hasSlowDraft())) {
+    slow = previous.slow;
+    announceSlow('');
+    refreshSlow();
+    refreshRangeDuration();
+  }
   previewing = true;
   refreshTime();
-  renderCuts();
   refreshEdit();
-});
+}
 cutEditor.addEventListener('submit', event => {
   event.preventDefault();
   if (!selectedCut) return;
@@ -1104,7 +1433,9 @@ cutEditor.addEventListener('submit', event => {
     updateSelectedCut({ time, angle });
   }
 });
-deleteCut.addEventListener('click', () => updateSelectedCut(null));
+deleteCut.addEventListener('click', () => {
+  if (allowCutChange('Delete the saved cut')) updateSelectedCut(null);
+});
 cutBack.addEventListener('click', () => nudgeCut(-1));
 cutForward.addEventListener('click', () => nudgeCut(1));
 stepBack.addEventListener('click', () => stepFrame(-1));
@@ -1140,6 +1471,7 @@ window.addEventListener('resize', () => drawRange(trim.start, trimEnd()));
 useRange.addEventListener('click', () => {
   slowStart.value = trim.start.toFixed(3);
   slowEnd.value = trimEnd().toFixed(3);
+  describeDrafts();
   announceSlow('Select a speed and apply to use these times.');
 });
 slowForm.addEventListener('submit', event => {
@@ -1174,6 +1506,11 @@ sound.addEventListener('click', () => {
   sound.setAttribute('aria-pressed', a.muted);
 });
 offsetInput.addEventListener('change', () => {
+  // Disabling a focused field can commit its pending value during source loss.
+  if (offsetInput.disabled || !clipsReady()) {
+    offsetInput.value = offset.toFixed(3);
+    return;
+  }
   const next = offsetInput.valueAsNumber;
   if (!Number.isFinite(next)) {
     offsetInput.value = offset.toFixed(3);
@@ -1185,6 +1522,7 @@ offsetInput.addEventListener('change', () => {
 earlier.addEventListener('click', () => nudgeOffset(-1));
 later.addEventListener('click', () => nudgeOffset(1));
 document.addEventListener('keydown', event => {
+  if (movieReview.open) return;
   if (visualSync.active || event.repeat || event.metaKey || event.altKey || event.ctrlKey ||
       (event.target !== timeline && event.target.closest('input, textarea, select, [contenteditable]'))) return;
   if (event.code === 'Space' && hasOverlap() && !event.target.closest('button, a')) {

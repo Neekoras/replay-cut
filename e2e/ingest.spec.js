@@ -32,6 +32,163 @@ async function loadDemo(page) {
   await expect(page.locator('#status')).toContainText('Audio matched.', { timeout: 15_000 });
 }
 
+test('replacement asks before losing a Redo-only cut', async ({ page }) => {
+  await page.goto('/');
+  await loadDemo(page);
+  await page.click('#record');
+  await seek(page, 1.5);
+  await page.keyboard.press('2');
+  await page.click('#record');
+  await page.click('#undo');
+  await expect(page.locator('#undo')).toBeDisabled();
+  await expect(page.locator('#redo')).toBeEnabled();
+  const picker = page.getByLabel('Choose clip for angle 2');
+  const prompts = [];
+  page.on('dialog', async dialog => {
+    prompts.push(dialog.message());
+    if (prompts.length === 1) await dialog.dismiss();
+    else await dialog.accept();
+  });
+  await picker.setInputFiles(crowd);
+  await expect.poll(() => prompts).toEqual([expect.stringContaining('Redo')]);
+  await page.click('#redo');
+  await expect(page.locator('#cut-count')).toHaveText('1 switch');
+  await page.click('#undo');
+  await picker.setInputFiles(crowd);
+  await expect(page.locator('.angle[data-index="1"] .clip-name')).toHaveText('camera-b.mp4');
+  await expect(page.locator('#redo')).toBeDisabled();
+  expect(prompts).toHaveLength(2);
+});
+
+test('declining a valid replacement keeps a trim-only edit and Undo', async ({ page }) => {
+  await page.goto('/');
+  await loadDemo(page);
+  await page.fill('#range-in', '0.5');
+  await page.getByRole('button', { name: 'Apply range' }).click();
+  const prompts = [];
+  page.on('dialog', async dialog => {
+    prompts.push(dialog.message());
+    await dialog.dismiss();
+  });
+  const picker = page.getByLabel('Choose clip for angle 2');
+  await picker.setInputFiles(invalid);
+  await expect(page.locator('#status')).toContainText('could not play');
+  expect(prompts).toHaveLength(0);
+  await picker.setInputFiles(crowd);
+  await expect.poll(() => prompts).toEqual([expect.stringContaining('Replace Angle 2')]);
+  await expect(page.locator('#status')).toContainText('Audio matched.');
+  await expect(page.locator('#range-in')).toHaveValue('0.500');
+  await expect(page.locator('.angle[data-index="1"] .clip-name')).toHaveText('Crowd view');
+  await page.click('#undo');
+  await expect(page.locator('#range-in')).toHaveValue('0.000');
+  expect(prompts).toHaveLength(1);
+});
+
+test('WebKit rejects a bad local seek before asking to discard the current edit', async ({ page, browserName }) => {
+  test.skip(browserName !== 'webkit', 'Local seek preflight is WebKit-specific');
+  await page.goto('/');
+  await loadDemo(page);
+  await page.fill('#range-in', '0.5');
+  await page.getByRole('button', { name: 'Apply range', exact: true }).click();
+  await page.fill('#range-out', '2');
+  const offset = await page.inputValue('#offset');
+  const prompts = [];
+  page.on('dialog', async dialog => {
+    prompts.push(dialog.message());
+    await dialog.dismiss();
+  });
+  await page.evaluate(() => {
+    const proto = HTMLMediaElement.prototype;
+    const time = Object.getOwnPropertyDescriptor(proto, 'currentTime');
+    window.seekAttempts = 0;
+    Object.defineProperty(proto, 'currentTime', { ...time, set(value) {
+      if (!this.isConnected && this.src.startsWith('blob:') && value > 0) {
+        window.seekAttempts++;
+        if (window.seekAttempts === 1) {
+          this.dispatchEvent(new Event('error'));
+          return;
+        }
+        if (window.seekAttempts === 2) value += 0.1;
+      }
+      time.set.call(this, value);
+    } });
+  });
+  const picker = page.getByLabel('Choose clip for angle 2');
+  for (const reason of ['could not play', 'could not prepare']) {
+    await picker.setInputFiles(crowd);
+    await expect(page.locator('#status')).toContainText(reason);
+    await expect(page.locator('#status')).toContainText('Your current clip was kept.');
+    await expect(page.locator('#offset')).toHaveValue(offset);
+    await expect(page.locator('#range-in')).toHaveValue('0.500');
+    await expect(page.locator('#range-out')).toHaveValue('2');
+    await expect(page.locator('#undo')).toBeEnabled();
+    expect(prompts).toEqual([]);
+  }
+  await picker.setInputFiles(crowd);
+  await expect.poll(() => prompts).toEqual([expect.stringContaining('Replace Angle 2')]);
+  await expect(page.locator('.angle[data-index="1"] .clip-name')).toHaveText('Crowd view');
+  await expect(page.locator('#range-out')).toHaveValue('2');
+});
+
+test('enlarged text keeps both pickers and privacy note inside the viewer', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto('/');
+  await page.addStyleTag({ content: ':root { font-size: 200% }' });
+  const viewer = await page.locator('.screen').boundingBox();
+  for (const item of await page.locator('#setup > *').all()) {
+    const box = await item.boundingBox();
+    expect(box.y).toBeGreaterThanOrEqual(viewer.y);
+    expect(box.y + box.height).toBeLessThanOrEqual(viewer.y + viewer.height);
+    expect(box.x + box.width).toBeLessThanOrEqual(viewer.x + viewer.width);
+  }
+});
+
+test('keyboard import focuses alignment when auto-sync skips a pair without overlap', async ({ page }, testInfo) => {
+  const long = testInfo.outputPath('long.mp4');
+  const short = testInfo.outputPath('short.mp4');
+  mkdirSync(testInfo.outputDir, { recursive: true });
+  for (const [file, duration] of [[long, '61'], [short, '0.033']]) {
+    execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i',
+      `color=blue:size=160x90:rate=30:duration=${duration}`, '-c:v', 'libx264', '-profile:v', 'baseline', file]);
+  }
+  await page.goto('/');
+  for (const [index, file] of [[1, long], [0, short]]) {
+    const pending = page.waitForEvent('filechooser');
+    await page.locator('#setup button').nth(index).press('Enter');
+    await (await pending).setFiles(file);
+    if (index === 1) await expect(page.locator('#setup')).toContainText('long.mp4');
+  }
+  await expect(page.locator('#status')).toContainText('Auto-sync supports clips up to 60 seconds.');
+  await expect(page.locator('#align-visually')).toBeFocused();
+});
+
+test('first import lets Angle 2 go first and retries only the failed slot', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto('/');
+  const setup = page.locator('#setup');
+  const first = setup.getByRole('button', { name: /Angle 1 · Replay audio/ });
+  const second = setup.getByRole('button', { name: /Angle 2/ });
+  for (const button of [first, second]) {
+    await expect(button).toBeInViewport({ ratio: 1 });
+    expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  }
+  async function choose(button, file) {
+    const pending = page.waitForEvent('filechooser');
+    await button.press('Enter');
+    await (await pending).setFiles(file);
+  }
+  await choose(second, crowd);
+  await expect(second).toContainText('camera-b.mp4');
+  await choose(first, invalid);
+  await expect(first).toContainText('Try again');
+  await expect(second).toContainText('camera-b.mp4');
+  await choose(first, stage);
+  await expect(page.locator('#status')).toContainText('Audio matched.', { timeout: 15000 });
+  await expect(setup).toBeHidden();
+  await expect(page.locator('#play')).toBeFocused();
+  await expect(page.locator('.clip-name')).toHaveText(['camera-a.mp4', 'camera-b.mp4']);
+});
+
 test('keeps the selected replay and its downloadable MP4 when a replacement fails', async ({ page, browserName }, testInfo) => {
   test.setTimeout(60_000);
   const button = name => page.getByRole('button', { name, exact: true });
@@ -86,12 +243,15 @@ test('keeps the selected replay and its downloadable MP4 when a replacement fail
   await button('Pause').click();
   if (href) {
     await button('Export MP4').click();
+    // The previous link stays visible until the next render succeeds.
+    await expect(page.locator('#export-status')).toHaveText('MP4 ready to download.', { timeout: 20_000 });
     await expect(downloadLink).toBeVisible({ timeout: 20_000 });
     expect(await downloadLink.getAttribute('href')).not.toBe(href);
   }
   await button('Undo').click();
   await expect(page.getByText('0:01.000 selected', { exact: true })).toBeVisible();
 
+  page.once('dialog', dialog => dialog.accept());
   await page.getByLabel('Choose clip for angle 2').setInputFiles(crowd);
   await expect(page.locator('.angle[data-index="1"] .clip-name')).toHaveText('camera-b.mp4');
   await expect(page.locator('#status')).toContainText('Audio matched.', { timeout: 15_000 });
@@ -188,9 +348,37 @@ test('a partial demo load keeps the local pair and its edit', async ({ page }) =
   await expect(page.getByRole('button', { name: '0:01.0 · Angle 2', exact: true })).toBeVisible();
   await expect(page.locator('#credit')).toBeHidden();
   await page.unroute('**/demo/camera-b.mp4');
+  page.once('dialog', dialog => dialog.accept());
   await loadDemo(page);
   await expect(page.locator('.angle .clip-name')).toHaveText(['Stage view', 'Crowd view']);
   await expect(page.locator('#cut-count')).toHaveText('0 switches');
+});
+
+test('a delayed demo asks before closing an in-progress visual alignment', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Choose clip for angle 1').setInputFiles(stage);
+  await page.getByLabel('Choose clip for angle 2').setInputFiles(crowd);
+  await expect(page.locator('#status')).toContainText('Audio matched.');
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/demo/camera-b.mp4', async route => {
+    await gate;
+    await route.continue();
+  });
+  await page.click('#demo');
+  await page.click('#align-visually');
+  const sample = page.getByRole('spinbutton', { name: 'Angle 1 sample time in seconds' });
+  await sample.fill('6');
+  await sample.press('Enter');
+  const prompts = [];
+  page.on('dialog', async dialog => {
+    prompts.push(dialog.message());
+    await dialog.dismiss();
+  });
+  release();
+  await expect.poll(() => prompts).toEqual([expect.stringContaining('Replace both clips')]);
+  await expect(sample).toHaveValue('6.000');
+  await expect(page.locator('#visual-sync')).toBeVisible();
 });
 
 test('a failed candidate leaves visual alignment open and can still be applied', async ({ page }) => {

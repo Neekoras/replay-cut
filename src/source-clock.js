@@ -9,7 +9,11 @@ const timestampTolerance = 0.001;
 
 async function sourceStarts(input, tracks, starts) {
   const [video, audio] = await Promise.all([input.getPrimaryVideoTrack(), input.getPrimaryAudioTrack()]);
-  return { videoStart: starts[tracks.indexOf(video)] ?? 0, audioStart: starts[tracks.indexOf(audio)] ?? 0 };
+  return {
+    videoStart: starts[tracks.indexOf(video)] ?? 0,
+    audioStart: starts[tracks.indexOf(audio)] ?? 0,
+    hasAudio: audio !== null,
+  };
 }
 
 export async function normalizeSourceClock(file, signal) {

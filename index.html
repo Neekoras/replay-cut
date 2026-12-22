@@ -21,11 +21,17 @@
       <section class="editor" aria-label="Replay editor">
         <div class="viewer">
           <div class="screen" data-angle="0">
-            <div class="empty" id="empty">Load the demo or choose two clips of the same moment.</div>
+            <div class="empty" id="empty" hidden>No shared playback. Align visually or adjust the offset.</div>
+            <div id="setup" role="group" aria-label="Choose two recordings">
+              <button type="button"><strong>Angle 1 · Replay audio</strong><span>Choose clip</span></button>
+              <button type="button"><strong>Angle 2</strong><span>Choose clip</span></button>
+              <small>Both clips stay on this device.</small>
+            </div>
             <video id="video-a" preload="auto" playsinline aria-hidden="true"></video>
             <video id="video-b" preload="auto" playsinline muted aria-hidden="true"></video>
             <span id="view-label" class="view-label" hidden>Angle 1</span>
           </div>
+          <p id="silent-replay" role="alert" hidden>Angle 1 has no audio track. Your MP4 will be silent. For sound, choose a clip with audio for Angle 1.</p>
           <div class="transport">
             <button id="play" type="button" disabled>Play</button>
             <span id="time" class="time">0:00.000 / 0:00.0</span>
@@ -98,6 +104,7 @@
           </div>
         </aside>
         <section class="edit-panel" aria-labelledby="edit-title">
+          <p id="encoder-warning" role="alert" hidden>MP4 export may not work here. You can still preview both angles. For saving video, try a browser with H.264 encoding support before editing.</p>
           <div class="edit-heading">
             <h2 id="edit-title">Your cut</h2>
             <span id="cut-count">0 switches</span>
@@ -106,15 +113,36 @@
             <button id="record" type="button" aria-pressed="false" disabled>Record cuts</button>
             <button id="preview" type="button" aria-pressed="false" disabled>Preview edit</button>
             <button id="undo" type="button" disabled>Undo</button>
-            <button id="export" type="button" disabled>Export MP4</button>
+            <button id="redo" type="button" disabled>Redo</button>
+          </div>
+          <div id="frame-choice" hidden>
+            <label for="export-shape">MP4 frame</label>
+            <select id="export-shape" autocomplete="off" aria-describedby="frame-note">
+              <option value="landscape">Landscape (16:9)</option>
+              <option value="portrait">Portrait (9:16)</option>
+            </select>
+            <span id="frame-note">Clips fit without cropping. Black bars fill any gaps.</span>
+          </div>
+          <div id="audio-choice" hidden>
+            <label><input id="silent-export" type="checkbox" autocomplete="off" aria-describedby="audio-note" /> Export without audio</label>
+            <span id="audio-note"></span>
+          </div>
+          <div id="pending-edits" aria-live="polite"></div>
+          <div class="edit-actions export-actions">
+            <button id="export" type="button" aria-describedby="export-summary" disabled>Export MP4</button>
             <a class="download" id="download" download="replay-cut.mp4" hidden>Download MP4</a>
+            <span id="export-summary" hidden></span>
+            <progress id="render-progress" aria-label="Rendering MP4" max="100" hidden></progress>
+            <span id="export-status" role="status" aria-label="Export status" hidden></span>
           </div>
           <ol id="cut-list" aria-label="Saved camera switches" hidden></ol>
           <form id="cut-editor" aria-label="Edit selected switch" hidden>
             <label for="cut-time">Cut time (s)</label>
             <input id="cut-time" type="number" step="0.001" required />
-            <button id="cut-back" type="button" aria-label="Move saved cut one frame earlier">−1f</button>
-            <button id="cut-forward" type="button" aria-label="Move saved cut one frame later">+1f</button>
+            <div class="cut-steps" role="group" aria-label="Move saved cut">
+              <button id="cut-back" type="button" aria-label="Move saved cut one frame earlier">−1f</button>
+              <button id="cut-forward" type="button" aria-label="Move saved cut one frame later">+1f</button>
+            </div>
             <label for="cut-angle">Camera</label>
             <select id="cut-angle">
               <option value="0">Angle 1</option>
@@ -158,13 +186,20 @@
             <p id="slow-message" role="status" hidden></p>
           </section>
           <p id="edit-hint">Record your angle switches to make a replay you can share.</p>
-          <p id="export-status" role="status" aria-label="Export status" hidden></p>
         </section>
       </section>
 
       <footer><span>Clips stay on this device.</span><span><kbd>Space</kbd> Play / pause <kbd>1</kbd> <kbd>2</kbd> Choose angle</span></footer>
       <p id="credit" class="credit" hidden>Demo footage: <a href="https://traces.cs.umass.edu/docs/traces/multimedia/#the-jiku-mobile-video-dataset">Jiku Mobile Video Dataset</a>.</p>
     </main>
+    <dialog id="movie-review" aria-labelledby="movie-title">
+      <form method="dialog">
+        <h2 id="movie-title">Exported MP4</h2>
+        <button autofocus>Close</button>
+      </form>
+      <video controls playsinline aria-label="Rendered replay"></video>
+      <p role="alert" hidden>Can’t play here. Close to download the MP4.</p>
+    </dialog>
     <dialog id="visual-sync" aria-labelledby="visual-sync-title" aria-describedby="visual-sync-help">
       <h2 id="visual-sync-title" tabindex="-1" autofocus>Align visually</h2>
       <p id="visual-sync-help">Play or scrub each clip to find the same moment. A 1/30 s step may repeat a source frame.</p>
