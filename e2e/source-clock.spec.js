@@ -206,6 +206,7 @@ test('leaves intentional audio lag intact when removing a common lead-in', async
     expect(peakBetween(audio, 0.1, 0.4)).toBeLessThan(128);
     expect(peakBetween(audio, 0.62, 0.85)).toBeGreaterThan(3000);
   }
+  page.once('dialog', dialog => dialog.accept());
   await choose(page, 1, zeroOrigin);
   await expect(name(page, 1)).toHaveText('zero-origin.mp4');
   await expect(page.locator('#status')).toContainText('Audio matched.', { timeout: 15_000 });
@@ -277,6 +278,7 @@ test('supersedes a clip while its clock is being inspected and releases its URL'
   await expect(page.locator('#range-in')).toHaveValue('0.500');
   await expect(page.locator('#range-out')).toHaveValue('1.500');
   await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
+  page.once('dialog', dialog => dialog.accept());
   await choose(page, 1, { name: 'latest.mp4', mimeType: 'video/mp4', buffer: readFileSync(delayed) });
   await expect(name(page, 1)).toHaveText('latest.mp4', { timeout: 15_000 });
   await page.evaluate(() => window.resumeClockRead());

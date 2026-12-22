@@ -155,7 +155,11 @@ test('cancel restores the editor and apply keeps edit and Undo moments on Angle 
 
   const before = await times(page);
   const dialog = await openAlignment(page);
+  const play = button(dialog, 'Play Angle 1 sample');
+  await expect(play).toBeEnabled();
   await expect(dialog.locator('#visual-sync-title')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(play).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(dialog.getByRole('slider', { name: 'Scrub Angle 1' })).toBeFocused();
   for (const key of ['1', '2', 'i', 'o', 'Space']) await dialog.locator('h2').press(key);
@@ -219,6 +223,7 @@ test('blocks losing an Undo-only cut and cancels pending samples on clip replace
   await openAlignment(page);
   await sample(dialog, 1, 12);
   // Dispatch directly to exercise replacement while the modal makes the editor inert.
+  page.once('dialog', dialog => dialog.accept());
   await page.locator('#demo').dispatchEvent('click');
   await expect(dialog).toBeHidden();
   await expect(page.locator('#status')).toContainText('Audio matched.', { timeout: 15_000 });
@@ -226,6 +231,24 @@ test('blocks losing an Undo-only cut and cancels pending samples on clip replace
   await openAlignment(page);
   await expect(button(dialog, 'Apply alignment')).toBeEnabled();
   await expect(dialog.getByRole('spinbutton', { name: 'Angle 1 sample time in seconds' })).toHaveValue('0.000');
+});
+
+test('visual alignment recovers after audio matching has failed', async ({ page }) => {
+  await page.route('**/demo/*.mp4', route =>
+    route.request().resourceType() === 'fetch' ? route.abort() : route.continue());
+  await page.goto('/');
+  await button(page, 'Load demo').click();
+  const status = page.locator('#status');
+  await expect(status).toContainText('Could not read both audio tracks.', { timeout: 15_000 });
+  const dialog = await openAlignment(page);
+  await sample(dialog, 1, 6);
+  await sample(dialog, 2, 4);
+  await button(dialog, 'Apply alignment').click();
+  await expect(dialog).toBeHidden();
+  await expect(status).toHaveText(/^Visual alignment applied\. Both angles share [\d.]+ seconds\.$/);
+  await expect(offsetInput(page)).toHaveValue('2.000');
+  await expect.poll(async () => (await times(page)).map(time => time.toFixed(3)))
+    .toEqual(['6.000', '4.000']);
 });
 
 test('visual alignment supersedes an in-progress audio match', async ({ page }) => {

@@ -14,13 +14,21 @@ npm run dev
 
 Open the address Vite prints and click **Load demo**. Press **Play**, click either angle (or press **1** / **2**), and drag the timeline to revisit the same moment. For your own footage, choose one file for each angle. Start both phones before a clear shared sound such as a clap, and keep the clips under a minute.
 
+Choose either angle first in the viewer. Put the recording with the sound you want in **Angle 1**. Once both clips load, use **Camera angles** to replace either clip.
+
 Replay Cut checks that a new clip can decode a video frame before replacing the current angle. If it can't, try another file, such as an H.264 MP4. You can keep playing or editing the current replay, and any finished MP4 is still available to download. A successful replacement starts a fresh edit and syncs the new pair. **Load demo** replaces both angles together only if both demo clips load.
+
+If replacing a clip or loading the demo would discard edits, manual alignment, an active export, or an MP4 download link, Replay Cut asks first. Choose **Cancel** to keep the current replay.
 
 Both angle tiles show live previews as you play or scrub. If auto-sync is close, use the frame buttons to move Angle 2 earlier or later in 1/30-second steps. The viewer stays on the current Angle 1 moment when it still falls inside the shared range.
 
 If audio is unclear or the replay has no shared playback, choose **Align visually**. Play or scrub each clip independently, or enter its sample time in seconds. Pause on an event both angles captured, such as a ball touching a foot. Use **2×** to magnify the center of either frame. On a slider, **Page Up / Page Down** jump one second and **← / →** step by 1/30 s, just like the step buttons. Clips with different frame rates can show the same source frame more than once. **Apply alignment** lines up the paused samples and parks the replay at the selected Angle 1 moment. **Cancel** or **Esc** returns to your edit and original playhead, paused.
 
 Changing alignment keeps cuts, custom range boundaries, slow motion, and Undo history on their original Angle 1 moments. If an alignment would put any of those moments outside the new shared playback, Replay Cut keeps the existing alignment and edits. The default untrimmed range follows the new overlap.
+
+**Redo** restores a cut, range or speed edit after Undo. A new timeline edit or clip replacement clears Redo. After realignment, you can still redo steps at their original Angle 1 moments up to the first step outside the new overlap. That step and those after it are discarded.
+
+Undo and Redo keep unapplied values in other panels. For example, undoing a saved cut keeps the Out point you just typed. If a history step would replace unsaved values in the same panel, choose Cancel to keep editing without moving through history.
 
 To make a shareable replay, click **Record cuts** and switch angles as you play or scrub. After **Stop recording**, drag a numbered cut marker between its neighboring switches, or select a saved switch to jump to it and edit its time or camera. The cut's **−1f / +1f** buttons and the arrow keys on a focused marker make smaller adjustments. **Delete cut** removes the selected switch; **Undo** reverts the last cut, range, or speed edit.
 
@@ -30,11 +38,43 @@ Under **Slow motion**, set the start and end of one section (or copy the current
 
 The demo uses two different phone recordings from the [Jiku Mobile Video Dataset](https://traces.cs.umass.edu/docs/traces/multimedia/#the-jiku-mobile-video-dataset), by Mukesh Saini, Seshadri Padmanabha Venkatagiri, Wei Tsang Ooi, and Mun Choon Chan ([paper](https://doi.org/10.1145/2483977.2483990)). The fetch script trims and re-encodes 19-second excerpts from `GT_090912_0_1347194274656.mp4` and `GT_090912_3_1347194222172.mp4`. The footage is fetched from the dataset host rather than redistributed in this Git repo.
 
+Before exporting, check the starting angle and duration beside **Export MP4**. Previewing a camera alone does not change the saved edit. While rendering, progress appears beside **Cancel export**. Cancel before changing the alignment. When the file is ready, choose **Download MP4** to save it.
+
+Once both clips load, Replay Cut checks whether the browser can encode 720p H.264 video. A warning lets you switch devices before editing. You can still preview clips. This check does not guarantee that your particular files or audio tracks can be decoded for export.
+
+After rendering, **Watch MP4** plays the same local file offered by **Download MP4**. Close the player to return to editing. Changing the edit clears the previous export.
+
+Each completed render gets a suggested MP4 name with the UTC render time, not the names of your recordings. Downloading the same render again suggests the same name. If you cancel a repeat render of the unchanged edit, its previous file stays available. Your browser decides where to save it.
+
+**Mute** affects the editor preview only. Select **Export without audio** for a video-only MP4. Changing this setting clears the old Watch and Download links. Your choice stays in effect for other clips in this tab. Watch uses the exported file and its own playback volume.
+
+Export uses the applied range and slow motion and the saved camera switches. A reminder beside Export lists any Apply or Save buttons still needed. Watch and Download use the last completed export.
+
+Selecting the same switch keeps its unsaved fields. When a cut has unsaved changes, selecting another switch, moving a saved switch or deleting it asks before discarding them. The one-frame buttons move the saved time; use **Save cut** to apply typed changes first.
+
+If the browser cannot process Angle 1 audio or load the AAC encoder, export stops. To keep the video without sound, select **Export without audio** and export again. This never happens automatically after an audio error.
+
+Canceling while the export tools load returns control to the editor. The browser may finish loading those tools in the background. A canceled export cannot publish a file.
+
+Retrying **Auto-sync** keeps unapplied range, slow-motion and cut fields if the match fails or the overlap stays the same. If automatic or manual alignment changes the overlap, cancel the discard prompt to keep editing on the current timeline. Unapplied edits also trigger a warning before clip replacement and a request for the browser to warn before leaving. Browsers may skip that warning, especially on phones.
+
+For local clips in WebKit, Replay Cut requests metadata first and tests a short seek and return before accepting the clip. If this check fails during replacement, the original clip stays in the editor.
+
+If a loaded clip stops decoding, you can still watch and download the last completed MP4. Copy any displayed unapplied values before replacing clips. A replacement starts a new edit and removes the old download link.
+
+**MP4 frame** defaults to Landscape (16:9, 1280×720). Choose Portrait (9:16, 720×1280) for vertical playback. Both settings keep the whole picture and add black bars when a camera's shape differs. The editor stays wide; **Watch MP4** shows the exported frame. Changing the frame removes any previous download. The choice stays in effect when you replace clips on the same page.
+
 ## How it works
+
+If Replay Cut detects that the Angle 1 MP4 or MOV has no audio track, it warns that the export will be silent. You can still align visually and export. A track containing silence is different from a missing track and does not trigger this warning.
 
 1. **Make comparable audio.** The player decodes each track, mixes it to mono, and resamples to 8 kHz. When an MP4 or MOV audio track starts late, it places decoded audio at its original timestamps so the leading gap stays in sync. A worker uses a 64 ms Hann window every 10 ms and groups FFT magnitudes into six frequency bands. The result describes how loud bass, midrange, and higher frequencies are over time without depending on waveform phase.
 2. **Find the best shift.** For each possible lag with sufficient overlap, the worker computes normalized correlation per band and averages the results. It favors matches supported by a longer overlap and rejects weak matches and competing peaks. The manual offset remains available when the audio is missing or ambiguous. The 10 ms search interval is algorithm resolution; it isn't a guarantee of frame-accurate alignment.
 3. **Play both recordings on one clock.** An offset of `-2.54` means Angle 2 started about 2.54 seconds before Angle 1, so Angle 2's playback position is `Angle 1 time + 2.54`. The player shows only the shared interval. Both videos play together, Angle 1 supplies the audio, and changing angles changes which video is visible. The player corrects differences in the browsers' playback positions relative to that fixed offset.
+
+### Leaving the editor
+
+The browser may ask before reloading or closing a tab with manual alignment, timeline edits, an active export, or a download link. Staying keeps your work in that tab. This is not autosave: browsers can discard tabs without warning, especially on phones. Download the finished MP4 before leaving.
 
 ### What other tools do
 

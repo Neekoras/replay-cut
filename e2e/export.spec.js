@@ -41,6 +41,75 @@ test('records switches, undoes a cut, and previews the remaining cuts', async ({
   expect(layout.fitsViewport).toBe(true);
 });
 
+test('a second percentage digit does not move the export status to another row', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Chromium MP4 export target');
+  await page.setViewportSize({ width: 366, height: 667 });
+  await page.goto('/');
+  await page.click('#demo');
+  await expect(page.locator('#status')).toContainText('Audio matched.', { timeout: 20000 });
+  await page.evaluate(() => {
+    const status = document.querySelector('#export-status');
+    const bar = document.querySelector('#render-progress');
+    const button = document.querySelector('#export');
+    window.renderRows = {};
+    const observer = new MutationObserver(() => {
+      if (bar.hidden) return;
+      const digits = String(bar.value).length;
+      window.renderRows[digits] = status.offsetTop - button.offsetTop;
+      if (digits === 2) observer.disconnect();
+    });
+    observer.observe(status, { childList: true });
+  });
+  await page.click('#export');
+  await page.waitForFunction(() => 2 in window.renderRows);
+  const rows = await page.evaluate(() => window.renderRows);
+  expect(rows[1]).toBe(rows[2]);
+  await page.click('#export');
+  await expect(page.locator('#export-status')).toHaveText('Export canceled.');
+});
+
+test('a phone shows the saved starting angle and progress next to cancel', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Chromium MP4 export target');
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto('/');
+  await page.click('#demo');
+  await expect(page.getByRole('status')).toContainText('Audio matched.');
+  await page.keyboard.press('2');
+  await expect(page.locator('#export-summary')).toContainText('Starts on Angle 1');
+  await page.click('#record');
+  await seek(page, 1);
+  await page.keyboard.press('2');
+  await page.click('#record');
+  await page.fill('#range-in', '1');
+  await page.getByRole('button', { name: 'Apply range', exact: true }).click();
+  await expect(page.locator('#export-summary')).toContainText('Starts on Angle 2');
+  await page.locator('#export').evaluate(button => button.scrollIntoView({ block: 'center' }));
+  await page.click('#export');
+  await expect(page.getByRole('progressbar', { name: 'Rendering MP4' })).toBeInViewport();
+  await expect(page.locator('#export-status')).toBeInViewport();
+  await expect(page.locator('#export-status')).toHaveText(/Rendering MP4… [1-9]\d%/);
+  const centers = await page.locator('#export, #render-progress, #export-status').evaluateAll(elements =>
+    elements.map(el => {
+      const box = el.getBoundingClientRect();
+      return box.top + box.height / 2;
+    }));
+  expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(1);
+  const progress = await page.getByRole('progressbar').evaluate(bar => ({
+    value: bar.value, max: bar.max, text: document.querySelector('#export-status').textContent,
+  }));
+  expect(progress.max).toBe(100);
+  expect(progress.text).toBe(`Rendering MP4… ${progress.value}%`);
+  await expect(page.locator('#export')).toHaveAccessibleDescription('');
+  await expect(page.locator('#sync')).toBeDisabled();
+  await expect(page.locator('#offset')).toBeDisabled();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#export-status')).toHaveText('Export canceled.');
+  await expect(page.locator('#export')).toHaveAccessibleDescription(/Starts on Angle 2/);
+  await expect(page.getByRole('progressbar')).toBeHidden();
+  await expect(page.locator('#sync')).toBeEnabled();
+  await expect(page.locator('#offset')).toBeEnabled();
+});
+
 test('records a switch during demo playback and exports the online demo pair', async ({ page, browserName }, testInfo) => {
   test.skip(browserName !== 'chromium', 'Chromium MP4 export target');
   test.setTimeout(60_000);
