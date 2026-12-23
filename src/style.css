@@ -8,6 +8,7 @@
   --quiet: #bac8d6;
   --signal: #ffba87;
   --speed: #9ed9e6;
+  --wave-bed: #15212d;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -45,6 +46,19 @@ video { width: 100%; height: 100%; object-fit: contain; position: absolute; inse
   .viewer .transport > button { overflow-wrap: anywhere; padding-inline: 4px; min-height: 44px; }
 }
 .timeline-track { min-width: 0; grid-column: 1 / -1; }
+#recovery { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; justify-content: space-between; margin-bottom: 12px; font-size: .85rem; color: var(--quiet); }
+#save-state { flex: 1 1 230px; overflow-wrap: anywhere; }
+aside #recovery { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
+#forget-edit { min-height: 44px; font-size: inherit; }
+.scrubber { position: relative; }
+#waves { position: absolute; inset: 0 8px; background: var(--wave-bed); pointer-events: none; color: var(--speed); }
+#waves canvas { width: 100%; height: 100%; display: block; }
+#waves span { position: absolute; left: 0; top: 0; padding-inline: 3px; background: var(--wave-bed); font-size: .68rem; font-weight: 700; line-height: 22px; }
+#waves span:last-child { top: 50%; color: var(--quiet); }
+#waves::after { content: ''; position: absolute; inset: 0 auto 0 var(--playhead); width: 2px; translate: -50% 0; background: var(--signal); }
+.scrubber #waves:not([hidden]) + #timeline { position: relative; appearance: none; background: transparent; height: 44px; cursor: ew-resize; }
+#waves:not([hidden]) + #timeline::-webkit-slider-thumb { appearance: none; width: 16px; height: 44px; background: var(--signal); clip-path: polygon(0 0,100% 0,50% 20%); }
+#waves:not([hidden]) + #timeline::-moz-range-thumb { width: 16px; height: 44px; border: 0; background: var(--signal); clip-path: polygon(0 0,100% 0,50% 20%); }
 #silent-replay { margin: 10px 16px 0; color: var(--signal); font-size: .85rem; line-height: 1.4; }
 #timeline { display: block; width: 100%; margin: 0; accent-color: var(--signal); cursor: pointer; }
 .range-track, .cut-track, .slow-track { position: relative; margin-inline: 7px; }

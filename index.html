@@ -18,6 +18,10 @@
         <p>Line up two recordings by sound or by sight. Switch cameras without losing your place.</p>
       </div>
 
+      <div id="recovery" hidden>
+        <span id="save-state" aria-live="polite"></span>
+        <button id="forget-edit" type="button" hidden>Forget saved edit</button>
+      </div>
       <section class="editor" aria-label="Replay editor">
         <div class="viewer">
           <div class="screen" data-angle="0">
@@ -37,7 +41,10 @@
             <span id="time" class="time">0:00.000 / 0:00.0</span>
             <button id="sound" type="button" aria-pressed="false" disabled>Mute</button>
             <div class="timeline-track">
-              <input id="timeline" aria-label="Replay position in seconds" type="range" min="0" max="1" step="0.001" value="0" disabled />
+              <div class="scrubber">
+                <div id="waves" hidden aria-hidden="true"><canvas></canvas><span>1</span><span>2</span></div>
+                <input id="timeline" aria-label="Replay position in seconds" type="range" min="0" max="1" step="0.001" value="0" disabled />
+              </div>
               <div id="timeline-edits" hidden>
                 <div id="range-track" class="range-track" role="group" aria-label="Drag export range handles or use the arrow keys">
                   <span id="range-strip" class="range-strip" aria-hidden="true"></span>
