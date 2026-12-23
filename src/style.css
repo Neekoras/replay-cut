@@ -111,6 +111,7 @@ kbd { font: inherit; padding: 1px 5px; border-radius: 4px; border: 1px solid var
 .sync-methods { display: grid; align-items: center; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 8px; }
 .sync-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: space-between; }
 .sync-methods button { font-size: .8rem; padding-inline: 8px; }
+#undo-alignment { width: 100%; margin-top: 8px; font-size: .82rem; }
 .sync-actions input, #cut-editor input, #cut-editor select, .range-actions input, .range-actions select, .alignment-controls input { min-width: 0; width: 76px; color: inherit; background: #17212c; border: 1px solid var(--line); border-radius: 4px; padding: 6px; font: inherit; font-size: .85rem; font-variant-numeric: tabular-nums; }
 .nudge-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; font-size: .75rem; }
 .nudge-actions span { margin-right: auto; }
@@ -202,7 +203,7 @@ html:has(#movie-review[open]) { overflow: hidden; }
 .alignment-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
 #alignment-feedback { flex: 1 1 25ch; margin: 0; color: var(--quiet); font-size: .85rem; }
 #alignment-feedback[data-blocked='true'] { color: var(--signal); }
-.alignment-actions { display: flex; justify-content: flex-end; gap: 6px; margin-left: auto; }
+.alignment-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
 .alignment-actions button { min-height: 40px; }
 .alignment-apply-short { display: none; }
 #apply-alignment:not(:disabled) { color: #17212c; background: var(--signal); border-color: var(--signal); }
@@ -220,9 +221,33 @@ html:has(#movie-review[open]) { overflow: hidden; }
   .alignment-controls button, .alignment-controls input, .alignment-actions button { min-height: 44px; }
   .alignment-controls input { width: 7ch; }
   .alignment-footer { position: sticky; bottom: -9px; gap: 4px; margin-top: 6px; padding-block: 5px; background: var(--panel); }
-  #alignment-feedback { flex-basis: 14ch; }
+  #alignment-feedback { flex-basis: 100%; font-size: .78rem; }
+  .alignment-actions button { padding-inline: 8px; font-size: .82rem; }
   .alignment-apply-full { display: none; }
   .alignment-apply-short { display: inline; }
+}
+
+@media (max-width: 640px) and (orientation: portrait), (max-height: 600px) {
+  #visual-sync:has(#preview-both[aria-pressed='true']) :is(.alignment-controls, .alignment-transport) { display: none; }
+}
+
+@media (orientation: landscape) and (max-height: 600px) {
+  #visual-sync {
+    padding-block: 8px;
+    & #visual-sync-help { display: none; }
+    & h2 { font-size: 1rem; margin-bottom: 4px; }
+    & .alignment-frame { width: 100%; height: min(26vw, max(88px, 100dvh - 224px)); grid-template-rows: minmax(0, 1fr); }
+    & .alignment-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 3px; font-size: .75rem; }
+    & .alignment-controls label { min-width: 0; margin: 0; }
+    & .alignment-controls button { padding-inline: 4px; font-size: inherit; }
+    & .alignment-controls input { width: 7ch; }
+    & .alignment-footer { position: sticky; bottom: -8px; background: var(--panel); margin-top: 4px; padding-block: 4px; gap: 4px; }
+    & #alignment-feedback { font-size: .78rem; flex-basis: 14ch; }
+    & .alignment-actions button { padding-inline: 8px; font-size: .82rem; }
+    & .alignment-apply-full { display: none; }
+    & .alignment-apply-short { display: inline; }
+    &:has(#preview-both[aria-pressed='true']) .alignment-frame { height: min(26vw, 100dvh - 174px); }
+  }
 }
 
 @media (max-width: 830px) {

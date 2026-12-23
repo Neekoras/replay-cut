@@ -30,6 +30,8 @@ const recovery = bindRecovery(get('#recovery'));
 let savingEnabled = false;
 const time = get('#time');
 const offsetInput = get('#offset');
+const undoAlignment = get('#undo-alignment');
+const alignments = [];
 const earlier = get('#earlier');
 const later = get('#later');
 const status = get('#status');
@@ -458,7 +460,9 @@ function refreshEdit() {
   record.disabled = !ready;
   preview.disabled = !ready || !cuts.length || recording;
   undo.disabled = !ready || !history.length;
-  redo.disabled = !ready || !future.length;
+  redo.disabled = !ready || !future.length || wouldClipSavedEdit(range, [future.at(-1)]);
+  undoAlignment.hidden = !alignments.length;
+  undoAlignment.disabled = earlier.disabled;
   const tooLong = outputDuration() > exportLimit + 1e-9;
   frameChoice.hidden = audioChoice.hidden = !hasOverlap();
   exportShape.disabled = !ready || recording;
@@ -829,7 +833,7 @@ function wouldClipSavedEdit(nextRange, edits = [{ cuts, trim, slow }, ...history
   );
 }
 
-function applyOffset(nextOffset, referenceTime = null, { manual = true, newClips = false } = {}) {
+function applyOffset(nextOffset, referenceTime = null, { manual = true, newClips = false, reverting = false } = {}) {
   const nextRange = sharedRange(a.duration, b.duration, nextOffset);
   const rangeChanged = nextRange.start !== range.start || nextRange.end !== range.end;
   if (rangeChanged && wouldClipSavedEdit(nextRange)) {
@@ -846,25 +850,28 @@ function applyOffset(nextOffset, referenceTime = null, { manual = true, newClips
   stop();
   recording = false;
   if (offset !== nextOffset) {
+    if (reverting) alignments.pop();
+    else if (!newClips) alignments.push({ offset, manual: manualAlignment });
     exportJob?.abort();
     clearDownload();
   }
   if (rangeChanged) {
     // Keep every edit on its original Angle 1 source moment, including edits
     // that can be restored with Undo. The untrimmed default follows the overlap.
-    const move = time => clamp(time + (range.start - nextRange.start), 0, nextRange.end - nextRange.start);
-    const rebase = edit => ({
+    const shift = time => time + (range.start - nextRange.start);
+    const move = time => clamp(shift(time), 0, nextRange.end - nextRange.start);
+    const rebase = (edit, move) => ({
       cuts: edit.cuts.map(cut => ({ ...cut, time: move(cut.time) })),
       trim: hasTrim(edit.trim) ? { start: move(edit.trim.start), end: move(edit.trim.end ?? replayDuration()) } : edit.trim,
       slow: edit.slow && { ...edit.slow, start: move(edit.slow.start), end: move(edit.slow.end) },
     });
     const selectedIndex = cuts.indexOf(selectedCut);
-    ({ cuts, trim, slow } = rebase({ cuts, trim, slow }));
+    ({ cuts, trim, slow } = rebase({ cuts, trim, slow }, move));
     selectedCut = cuts[selectedIndex] ?? null;
-    history = history.map(rebase);
-    // Redo pops from the end. Keep reachable steps, but never skip a lost step.
-    const blocked = future.findLastIndex(edit => wouldClipSavedEdit(nextRange, [edit]));
-    future = future.slice(blocked + 1).map(rebase);
+    history = history.map(edit => rebase(edit, move));
+    // Keep out-of-range Redo steps intact. Only the next step can be restored,
+    // and only when its source moments fit again.
+    future = future.map(edit => rebase(edit, shift));
   }
   manualAlignment = manual;
   offset = nextOffset;
@@ -877,6 +884,13 @@ function applyOffset(nextOffset, referenceTime = null, { manual = true, newClips
   seek(Math.max(range.start, Math.min(range.end, referenceTime ?? range.start)));
   return true;
 }
+
+undoAlignment.addEventListener('click', () => {
+  const previous = alignments.at(-1);
+  if (previous && applyOffset(previous.offset, a.currentTime, { manual: previous.manual, reverting: true })) {
+    announceSync(`Previous alignment restored. Angle 2 offset: ${offset.toFixed(3)} s.`);
+  }
+});
 
 function nudgeOffset(direction) {
   if (!applyOffset(offset + direction / REPLAY_FRAME_RATE, a.currentTime)) return;
@@ -1241,6 +1255,7 @@ function restoreProject(edit) {
 }
 
 function commitSources(clips) {
+  alignments.length = 0;
   savingEnabled = false;
   interruptedDraft = '';
   manualAlignment = false;
@@ -1461,7 +1476,7 @@ async function align() {
 }
 
 const visualSync = bindVisualSync({
-  videos, formatTime, frameDuration,
+  videos, sources, formatTime, frameDuration,
   onOpen() {
     if (!clipsReady() || exportJob) return false;
     stop();
@@ -1480,7 +1495,8 @@ const visualSync = bindVisualSync({
       return { canApply: false, message: 'These samples leave no usable shared playback. Pick another moment in both clips.' };
     }
     if (wouldClipSavedEdit(nextRange)) return { canApply: false, message: editTimingConflict };
-    return { canApply: true, message: `Overlap after alignment: ${formatTime(duration, 3)}` };
+    const warning = wouldClipSavedEdit(nextRange, future) ? ' Some Redo steps need a wider overlap.' : '';
+    return { canApply: true, message: `Overlap after alignment: ${formatTime(duration, 3)} · Offset: ${nextOffset.toFixed(3)} s.${warning}` };
   },
   onApply(nextOffset, referenceTime) {
     if (!applyOffset(nextOffset, referenceTime)) return false;

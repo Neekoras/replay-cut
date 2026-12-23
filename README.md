@@ -28,7 +28,11 @@ If audio is unclear or the replay has no shared playback, choose **Align visuall
 
 Changing alignment keeps cuts, custom range boundaries, slow motion, and Undo history on their original Angle 1 moments. If an alignment would put any of those moments outside the new shared playback, Replay Cut keeps the existing alignment and edits. The default untrimmed range follows the new overlap.
 
-**Redo** restores a cut, range or speed edit after Undo. A new timeline edit or clip replacement clears Redo. After realignment, you can still redo steps at their original Angle 1 moments up to the first step outside the new overlap. That step and those after it are discarded.
+**Preview both** shows the two angles in slow motion from up to ¾ second before your marks to ¾ second after. Stop or let it finish to return to the same marks. **Restore previous offset** steps back through alignment changes separately from timeline edits, while both clips remain open. If the previous overlap would cut off a saved edit or Undo step, Replay Cut keeps the current alignment.
+
+Auto-sync checks for matching sound outside the loudest shared event and looks for conflicting timing in the two halves. A single impact or sparse audio may need visual alignment. An uncertain retry leaves the current offset in place.
+
+**Redo** restores a cut, range or speed edit after Undo. A new timeline edit or clip replacement clears Redo. After realignment, you can still redo steps at their original Angle 1 moments up to the first step outside the new overlap. Restore an alignment that includes that step to make it available again.
 
 Undo and Redo keep unapplied values in other panels. For example, undoing a saved cut keeps the Out point you just typed. If a history step would replace unsaved values in the same panel, choose Cancel to keep editing without moving through history.
 

@@ -108,6 +108,7 @@
               <button id="earlier" type="button" aria-label="Move Angle 2 one replay frame earlier" disabled>−1 frame</button>
               <button id="later" type="button" aria-label="Move Angle 2 one replay frame later" disabled>+1 frame</button>
             </div>
+            <button id="undo-alignment" type="button" hidden>Restore previous offset</button>
           </div>
         </aside>
         <section class="edit-panel" aria-labelledby="edit-title">
@@ -209,7 +210,7 @@
     </dialog>
     <dialog id="visual-sync" aria-labelledby="visual-sync-title" aria-describedby="visual-sync-help">
       <h2 id="visual-sync-title" tabindex="-1" autofocus>Align visually</h2>
-      <p id="visual-sync-help">Play or scrub each clip to find the same moment. A 1/30 s step may repeat a source frame.</p>
+      <p id="visual-sync-help">Pause each angle on the same moment, then preview both around it. A 1/30 s step may repeat a source frame.</p>
       <div class="alignment-angles">
         <section class="alignment-angle" aria-labelledby="alignment-a-title">
           <h3 id="alignment-a-title">Angle 1 <span>Reference</span></h3>
@@ -247,6 +248,7 @@
       <div class="alignment-footer">
         <p id="alignment-feedback" role="status"></p>
         <div class="alignment-actions">
+          <button id="preview-both" type="button" disabled>Preview both</button>
           <button id="cancel-alignment" type="button">Cancel</button>
           <button id="apply-alignment" type="button" aria-label="Apply alignment" disabled>
             <span class="alignment-apply-full" aria-hidden="true">Apply alignment</span>
