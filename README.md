@@ -16,11 +16,13 @@ Open the address Vite prints and click **Load demo**. Press **Play**, click eith
 
 Choose either angle first in the viewer. Put the recording with the sound you want in **Angle 1**. Once both clips load, use **Camera angles** to replace either clip.
 
-Replay Cut checks that a new clip can decode a video frame before replacing the current angle. If it can't, try another file, such as an H.264 MP4. You can keep playing or editing the current replay, and any finished MP4 is still available to download. A successful replacement starts a fresh edit and syncs the new pair. **Load demo** replaces both angles together only if both demo clips load.
+Replay Cut checks that a new clip can decode a video frame before replacing the current angle. If it can't, try another file, such as an H.264 MP4. You can keep playing or editing the current replay, and any finished MP4 is still available to download. A new pair syncs automatically unless it has a saved edit. **Load demo** replaces both angles together only if both demo clips load.
 
 If replacing a clip or loading the demo would discard edits, manual alignment, an active export, or an MP4 download link, Replay Cut asks first. Choose **Cancel** to keep the current replay.
 
 Both angle tiles show live previews as you play or scrub. If auto-sync is close, use the frame buttons to move Angle 2 earlier or later in 1/30-second steps. The viewer stays on the current Angle 1 moment when it still falls inside the shared range.
+
+When both tracks decode within the auto-sync limits, the timeline shows Angle 1 audio above Angle 2. Look for the same clap or other sharp sound in both rows. The rows show the shared interval and scale loudness independently. Tap or drag to scrub, or focus the timeline and use Left/Right for one-frame steps. Home and End jump to the overlap boundaries.
 
 If audio is unclear or the replay has no shared playback, choose **Align visually**. Play or scrub each clip independently, or enter its sample time in seconds. Pause on an event both angles captured, such as a ball touching a foot. Use **2×** to magnify the center of either frame. On a slider, **Page Up / Page Down** jump one second and **← / →** step by 1/30 s, just like the step buttons. Clips with different frame rates can show the same source frame more than once. **Apply alignment** lines up the paused samples and parks the replay at the selected Angle 1 moment. **Cancel** or **Esc** returns to your edit and original playhead, paused.
 
@@ -60,7 +62,7 @@ Retrying **Auto-sync** keeps unapplied range, slow-motion and cut fields if the 
 
 For local clips in WebKit, Replay Cut requests metadata first and tests a short seek and return before accepting the clip. If this check fails during replacement, the original clip stays in the editor.
 
-If a loaded clip stops decoding, you can still watch and download the last completed MP4. Copy any displayed unapplied values before replacing clips. A replacement starts a new edit and removes the old download link.
+If a loaded clip stops decoding, you can still watch and download the last completed MP4. Replacing clips removes the old download link.
 
 **MP4 frame** defaults to Landscape (16:9, 1280×720). Choose Portrait (9:16, 720×1280) for vertical playback. Both settings keep the whole picture and add black bars when a camera's shape differs. The editor stays wide; **Watch MP4** shows the exported frame. Changing the frame removes any previous download. The choice stays in effect when you replace clips on the same page.
 
@@ -74,7 +76,13 @@ If Replay Cut detects that the Angle 1 MP4 or MOV has no audio track, it warns t
 
 ### Leaving the editor
 
-The browser may ask before reloading or closing a tab with manual alignment, timeline edits, an active export, or a download link. Staying keeps your work in that tab. This is not autosave: browsers can discard tabs without warning, especially on phones. Download the finished MP4 before leaving.
+## Resume an edit
+
+Reopen the site in the same browser profile and choose the original files for the same angles, or load the demo again in a new tab. Replay Cut matches local files by name, size, modification time and duration. Renamed or modified files may not match. Confirming replacement with the same pair already open starts over.
+
+Browser local storage holds file metadata, alignment, switches, range, slow motion, pending edit fields and MP4 settings. Pending fields still need to be applied before export. Recordings, Undo/Redo history and rendered MP4s are not saved. Download the finished MP4 before leaving, even if the browser doesn't warn you.
+
+**Forget saved edit** removes the current pair's save while keeping the editor open. Changing the edit saves it again. Clearing site data removes all saved edits. If storage is unavailable or another tab changes the save, keep the tab open and download your work.
 
 ### What other tools do
 
@@ -97,5 +105,6 @@ npm test                       # audio matching, shared range, cut timing
 npm run demo                   # browser suite uses the two demo excerpts
 npx playwright install chromium firefox webkit
 npm run test:e2e                # builds and tests the production site
+npx playwright test recovery waveform --workers=1  # reopen, storage failure, scrub and two-clock progress
 npm run build                   # production site in dist/
 ```
