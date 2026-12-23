@@ -37,6 +37,7 @@ const later = get('#later');
 const status = get('#status');
 const sync = get('#sync');
 const alignVisually = get('#align-visually');
+const quickAlign = get('#quick-align');
 const demo = get('#demo');
 const credit = get('#credit');
 const record = get('#record');
@@ -203,7 +204,8 @@ function refreshStatus() {
   if (status.textContent !== message) status.textContent = message;
 }
 
-function announceSync(message) {
+function announceSync(message, { offerAlignment = false } = {}) {
+  quickAlign.hidden = !offerAlignment;
   syncMessage = message;
   refreshStatus();
 }
@@ -455,7 +457,7 @@ for (const form of [rangeForm, slowForm, cutEditor]) form.addEventListener('inpu
 function refreshEdit() {
   refreshSyncControls();
   const ready = hasOverlap() && !operation && !exportJob;
-  alignVisually.disabled = !clipsReady() || !!exportJob;
+  quickAlign.disabled = alignVisually.disabled = !clipsReady() || !!exportJob;
   earlier.disabled = later.disabled = !clipsReady() || !!operation || !!exportJob;
   record.disabled = !ready;
   preview.disabled = !ready || !cuts.length || recording;
@@ -1310,7 +1312,7 @@ function commitSources(clips) {
     if (edit) {
       // Decode only for visualization; a fresh sync must not overwrite the save.
       if (!analysisLimit()) readWaves();
-    } else align();
+    } else align({ offerAlignment: true });
   } else {
     refresh();
     const activeError = sources.find(source => source?.error)?.error;
@@ -1441,10 +1443,10 @@ function analysisLimit() {
   }
 }
 
-async function align() {
+async function align({ offerAlignment = false } = {}) {
   if (!clipsReady() || operation || visualSync.active) return;
   const limit = analysisLimit();
-  if (limit) return announceSync(limit);
+  if (limit) return announceSync(limit, { offerAlignment });
 
   stop();
   recording = false;
@@ -1463,10 +1465,10 @@ async function align() {
         announceSync(`Audio matched. Both angles share ${(range.end - range.start).toFixed(1)} seconds.`);
       }
     } else {
-      announceSync('No clear audio match. Align visually or enter an offset.');
+      announceSync('No clear audio match. Align visually or enter an offset.', { offerAlignment });
     }
   } catch {
-    if (!signal.aborted) announceSync('Could not read both audio tracks. Align visually or enter an offset.');
+    if (!signal.aborted) announceSync('Could not read both audio tracks. Align visually or enter an offset.', { offerAlignment });
   } finally {
     if (operation === current) {
       operation = null;
@@ -1524,7 +1526,7 @@ demo.addEventListener('click', () => {
     { index: 1, name: 'Crowd view', url: `${import.meta.env.BASE_URL}demo/camera-b.mp4` },
   ]);
 });
-sync.addEventListener('click', align);
+sync.addEventListener('click', () => align());
 play.addEventListener('click', togglePlay);
 // The exported slow section stretches the original audio, including its pitch.
 a.preservesPitch = false;

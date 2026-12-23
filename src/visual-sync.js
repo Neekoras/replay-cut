@@ -263,15 +263,18 @@ export function bindVisualSync({ videos, sources, formatTime, frameDuration, onO
       const original = session.times[index];
       if (restore && !video.error && video.currentTime !== original) video.currentTime = original;
     });
+    const opener = session.opener;
     session = null;
     if (dialog.open) dialog.close();
-    if (!trigger.disabled) trigger.focus({ preventScroll: true });
+    const target = opener.hidden ? document.querySelector('#play') : opener;
+    if (!target.disabled) target.focus({ preventScroll: true });
     onClose();
   }
 
-  trigger.addEventListener('click', () => {
+  function open(event) {
     if (session || !onOpen()) return;
     session = {
+      opener: event.currentTarget,
       times: videos.map(video => video.currentTime),
       muted: videos.map(video => video.muted),
       controller: new AbortController(),
@@ -291,7 +294,9 @@ export function bindVisualSync({ videos, sources, formatTime, frameDuration, onO
       video.addEventListener('ended', () => { if (playing === frame) stopSamplePlayback(); }, { signal });
       sampleAt(frame, session.times[index], true);
     });
-  });
+  }
+  trigger.addEventListener('click', open);
+  document.querySelector('#quick-align').addEventListener('click', open);
 
   for (const frame of frames) {
     frame.play.addEventListener('click', () => playSample(frame));

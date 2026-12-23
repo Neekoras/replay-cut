@@ -50,7 +50,7 @@ test('paired preview moves together and returns to the marks without committing'
   await expect(page.locator('#offset')).toHaveValue(original);
 });
 
-test('a single swell cannot override marks, including with native-only preview', async ({ page }, info) => {
+test('a single swell cannot override marks, including with native-only preview', async ({ page, isMobile }, info) => {
   test.setTimeout(60000);
   mkdirSync(info.outputDir, { recursive: true });
   await page.goto('/');
@@ -63,6 +63,15 @@ test('a single swell cannot override marks, including with native-only preview',
     await page.getByLabel(`Choose clip for angle ${i + 1}`).setInputFiles(file);
   }
   await expect(page.locator('#status')).toContainText('No clear audio match', { timeout: 15000 });
+  const shortcut = page.locator('#quick-align');
+  if (isMobile) {
+    // Check before tap: Playwright would scroll an undiscoverable action into view.
+    await expect(shortcut).toBeInViewport({ ratio: 1 });
+    await shortcut.tap();
+    await page.tap('#cancel-alignment');
+    await expect(shortcut).toBeFocused();
+    await expect(shortcut).toBeInViewport({ ratio: 1 });
+  } else await expect(shortcut).toBeHidden();
   await page.evaluate(() => Object.defineProperty(window, 'VideoDecoder', { value: undefined }));
   await mark(page, 2.517, 2.517);
   await page.click('#preview-both');
@@ -75,6 +84,7 @@ test('a single swell cannot override marks, including with native-only preview',
   await expect(page.locator('#alignment-feedback')).toContainText('Overlap after alignment');
   expect(await pixels()).toEqual([true, true]);
   await page.click('#apply-alignment');
+  await expect(shortcut).toBeHidden();
   await page.click('#sync');
   await expect(page.locator('#status')).toContainText('No clear audio match', { timeout: 15000 });
   await expect(page.locator('#offset')).toHaveValue('0.000');

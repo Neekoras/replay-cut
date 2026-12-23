@@ -24,7 +24,9 @@ Both angle tiles show live previews as you play or scrub. If auto-sync is close,
 
 When both tracks decode within the auto-sync limits, the timeline shows Angle 1 audio above Angle 2. Look for the same clap or other sharp sound in both rows. The rows show the shared interval and scale loudness independently. Tap or drag to scrub, or focus the timeline and use Left/Right for one-frame steps. Home and End jump to the overlap boundaries.
 
-If audio is unclear or the replay has no shared playback, choose **Align visually**. Play or scrub each clip independently, or enter its sample time in seconds. Pause on an event both angles captured, such as a ball touching a foot. Use **2×** to magnify the center of either frame. On a slider, **Page Up / Page Down** jump one second and **← / →** step by 1/30 s, just like the step buttons. Clips with different frame rates can show the same source frame more than once. **Apply alignment** lines up the paused samples and parks the replay at the selected Angle 1 moment. **Cancel** or **Esc** returns to your edit and original playhead, paused.
+If audio is unclear or the replay has no shared playback, choose **Align visually**. On narrow screens, a shortcut appears just below the preview when the initial audio sync can't match the clips.
+
+Play or scrub each clip independently, or enter its sample time in seconds. Pause on an event both angles captured, such as a ball touching a foot. Use **2×** to magnify the center of either frame. On a slider, **Page Up / Page Down** jump one second and **← / →** step by 1/30 s, just like the step buttons. Clips with different frame rates can show the same source frame more than once. **Apply alignment** lines up the paused samples and parks the replay at the selected Angle 1 moment. **Cancel** or **Esc** returns to your edit and original playhead, paused.
 
 Changing alignment keeps cuts, custom range boundaries, slow motion, and Undo history on their original Angle 1 moments. If an alignment would put any of those moments outside the new shared playback, Replay Cut keeps the existing alignment and edits. The default untrimmed range follows the new overlap.
 

@@ -254,7 +254,10 @@ html:has(#movie-review[open]) { overflow: hidden; }
   .cut canvas { max-height: 120px; object-fit: contain; }
 }
 
+#quick-align { display: none; }
 @media (max-width: 830px) {
+  #quick-align { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; margin: 10px 16px 0; width: calc(100% - 32px); min-height: 44px; font-size: .86rem; color: var(--signal); }
+  #quick-align span { font-weight: 400; color: var(--quiet); }
   .editor { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'viewer' 'controls' 'edit'; }
   aside { border-left: 0; border-top: 1px solid var(--line); }
 }
