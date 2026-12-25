@@ -5,7 +5,7 @@ import { angleAt, insertCut, removeRedundantCuts, REPLAY_FRAME_RATE } from './cu
 import { replaySections } from './timing.js';
 import { bindTimelineDrag } from './timeline-drag.js';
 import { bindVisualSync } from './visual-sync.js';
-import { bindRecovery } from './recovery.js';
+import { bindRecovery, hasUsableOverlap, projectTimeline } from './recovery.js';
 import { bindWaveform, peaks } from './waveform.js';
 
 const get = selector => document.querySelector(selector);
@@ -26,12 +26,12 @@ const sound = get('#sound');
 const timeline = get('#timeline');
 const waves = get('#waves');
 const updateWaves = bindWaveform(waves, timeline);
-const recovery = bindRecovery(get('#recovery'));
 let savingEnabled = false;
 const time = get('#time');
 const offsetInput = get('#offset');
 const undoAlignment = get('#undo-alignment');
-const alignments = [];
+let alignments = [];
+let alignmentEdited = false;
 const earlier = get('#earlier');
 const later = get('#later');
 const status = get('#status');
@@ -39,6 +39,10 @@ const sync = get('#sync');
 const alignVisually = get('#align-visually');
 const quickAlign = get('#quick-align');
 const demo = get('#demo');
+const demoClips = [
+  { index: 0, name: 'Stage view', url: `${import.meta.env.BASE_URL}demo/camera-a.mp4` },
+  { index: 1, name: 'Crowd view', url: `${import.meta.env.BASE_URL}demo/camera-b.mp4` },
+];
 const credit = get('#credit');
 const record = get('#record');
 const preview = get('#preview');
@@ -103,9 +107,7 @@ const pendingSources = new Set();
 const sourceErrors = ['', ''];
 const sourceLoadTimeout = 20_000;
 const maxAutoDuration = 60;
-const minimumOverlap = 0.05;
 const timingEpsilon = 1e-9;
-const hasUsableOverlap = ({ start, end }) => end - start >= minimumOverlap - timingEpsilon;
 const editTimingConflict = 'This alignment would put a saved cut, range, or undo step outside shared playback. Choose samples that keep those moments in both clips.';
 
 let offset = 0;
@@ -114,6 +116,7 @@ let range = { start: 0, end: 0 };
 let operation = null;
 let frame = 0;
 let playback = 0;
+let referenceActive = false;
 let starting = null;
 let pausedTargets = [];
 let nextFollowerSeek = 0;
@@ -129,10 +132,28 @@ let trim = { start: 0, end: null };
 let rangePlayback = null;
 let slow = null;
 let dragReadout = '';
+const missingAngleHint = 'Choose the other angle to sync this clip.';
 let syncMessage = status.textContent;
 
 const clipsReady = () => sources.every(source => source?.ready);
 const hasOverlap = () => clipsReady() && hasUsableOverlap(range);
+const chooseClip = index => angles[index].querySelector('input').click();
+const recovery = bindRecovery(get('#recovery'), get('#relink'), {
+  demoClips,
+  onChoose(index, acceptClip) {
+    // Bind the intended save to this picker only, including across cancellation.
+    const input = angles[index].querySelector('input').cloneNode(false);
+    input.addEventListener('change', () => {
+      const file = input.files[0];
+      if (file) stageSources([{ index, file, name: file.name, acceptClip }]);
+    }, { once: true });
+    input.click();
+  },
+  onDemo: stageSources,
+  onRelinkError: announceSync,
+  onSaveChange: updateLeaveGuard,
+  onExit: () => (setup.hidden ? (hasOverlap() ? play : alignVisually) : pickers[0]).focus({ preventScroll: true }),
+});
 const replayDuration = () => hasOverlap() ? range.end - range.start : 0;
 const replayPosition = () => Math.max(0, Math.min(replayDuration(), a.currentTime - range.start));
 const exportLimit = 60;
@@ -200,7 +221,8 @@ function refreshStatus() {
   });
   const loading = [...pendingSources].map(request => request.label);
   const errors = sourceErrors.filter(Boolean);
-  const message = [...loading, ...errors, loading.length ? '' : syncMessage].filter(Boolean).join(' ');
+  const hideSync = loading.length || (errors.length && syncMessage === missingAngleHint);
+  const message = [...loading, ...errors, hideSync ? '' : syncMessage].filter(Boolean).join(' ');
   if (status.textContent !== message) status.textContent = message;
 }
 
@@ -307,7 +329,11 @@ function setTrim(start, end) {
   if (rangePlayback) stop();
   if (start !== trim.start || end !== trim.end) {
     rememberEdit();
-    trim = { start, end };
+    trim = start === 0 && end === null ? { start, end } : {
+      start, end,
+      startAnchor: start === trim.start ? trim.startAnchor : undefined,
+      endAnchor: end === trim.end ? trim.endAnchor : undefined,
+    };
     clearDownload();
   }
   announceRange('');
@@ -418,29 +444,39 @@ function draftActions({ details = false } = {}) {
 }
 
 function saveProject() {
-  if (!savingEnabled || !hasOverlap() || operation) return;
+  if (!savingEnabled || !clipsReady() || operation) return;
   const drafts = {};
-  if (hasRangeDraft()) drafts.range = [rangeIn.value, rangeOut.value];
-  if (hasSlowDraft()) drafts.slow = [slowStart.value, slowEnd.value, slowRate.value];
-  if (hasCutDraft()) {
-    drafts.index = cuts.indexOf(selectedCut);
-    drafts.cut = [cutTime.value, cutAngle.value];
+  if (hasOverlap()) {
+    if (hasRangeDraft()) drafts.range = [rangeIn.value, rangeOut.value];
+    if (hasSlowDraft()) drafts.slow = [slowStart.value, slowEnd.value, slowRate.value];
+    if (hasCutDraft()) {
+      drafts.index = cuts.indexOf(selectedCut);
+      drafts.cut = [cutTime.value, cutAngle.value];
+    }
   }
   const shape = exportShape.value;
   const silent = silentExport.checked;
-  const changed = manualAlignment || cuts.length || hasTrim(trim) || slow || Object.keys(drafts).length ||
-    shape !== 'landscape' || silent;
-  recovery.save(changed ? { offset, manual: manualAlignment, cuts, trim, slow, drafts, shape, silent } : null);
+  const changed = manualAlignment || alignmentEdited || history.length || future.length ||
+    cuts.length || hasTrim(trim) || slow || Object.keys(drafts).length || shape !== 'landscape' || silent;
+  recovery.save(changed ? {
+    offset, manual: manualAlignment, cuts, trim, slow, drafts, shape, silent,
+    alignmentEdited, history, future, alignments,
+  } : null);
+}
+
+function updateLeaveGuard(drafts = draftActions()) {
+  const unsavedHistory = (future.length || alignmentEdited) && !recovery.historySaved;
+  if (interruptedDraft || drafts.length || manualAlignment || history.length || unsavedHistory || cuts.length || hasTrim(trim) || slow || exportJob || !download.hidden) {
+    window.addEventListener('beforeunload', warnBeforeLeaving);
+  } else {
+    window.removeEventListener('beforeunload', warnBeforeLeaving);
+  }
 }
 
 function describeDrafts() {
   saveProject();
   const drafts = draftActions();
-  if (interruptedDraft || drafts.length || manualAlignment || history.length || cuts.length || hasTrim(trim) || slow || exportJob || !download.hidden) {
-    window.addEventListener('beforeunload', warnBeforeLeaving);
-  } else {
-    window.removeEventListener('beforeunload', warnBeforeLeaving);
-  }
+  updateLeaveGuard(drafts);
   const actions = recording || operation || exportJob ? [] : drafts;
   const message = actions.length ? `Before exporting, use ${actions.join(', ')} to include these changes.${download.hidden ? '' : ' Watch and Download still use the last export.'}` : interruptedDraft;
   if (pendingEdits.textContent !== message) pendingEdits.textContent = message;
@@ -462,7 +498,7 @@ function refreshEdit() {
   record.disabled = !ready;
   preview.disabled = !ready || !cuts.length || recording;
   undo.disabled = !ready || !history.length;
-  redo.disabled = !ready || !future.length || wouldClipSavedEdit(range, [future.at(-1)]);
+  redo.disabled = !ready || !future.length || !projectEdit(future.at(-1), range);
   undoAlignment.hidden = !alignments.length;
   undoAlignment.disabled = earlier.disabled;
   const tooLong = outputDuration() > exportLimit + 1e-9;
@@ -692,6 +728,10 @@ function markRangePoint(point) {
 
 function updateSelectedCut(replacement) {
   if (cutEditor.hidden) return;
+  if (replacement) {
+    replacement = { time: replacement.time, angle: replacement.angle,
+      anchor: replacement.time === selectedCut.time ? selectedCut.anchor : undefined };
+  }
   const updated = cuts.slice();
   updated.splice(updated.indexOf(selectedCut), 1, ...(replacement ? [replacement] : []));
   const position = replacement?.time ?? selectedCut.time;
@@ -754,6 +794,7 @@ async function startExport() {
 
 function stop() {
   playback++;
+  referenceActive = false;
   pausedTargets = [];
   starting?.abort();
   starting = null;
@@ -791,7 +832,7 @@ function positionVideos(referenceTime) {
   refreshTime(clamp(referenceTime - range.start, 0, replayDuration()));
 }
 
-function refresh({ playbackFailed = false } = {}) {
+function refresh({ playbackFailed = false, reconnected = false } = {}) {
   const ready = clipsReady();
   const available = hasOverlap();
   refreshSyncControls();
@@ -807,6 +848,9 @@ function refresh({ playbackFailed = false } = {}) {
   angles.forEach(angle => { angle.querySelector('.cut').disabled = !available; });
   if (playbackFailed) {
     cutList.hidden = cutTrack.hidden = true;
+  } else if (reconnected) {
+    // The edit hasn't changed. Keep unapplied cut, range and speed inputs.
+    cutList.hidden = cutTrack.hidden = !cutList.childElementCount;
   } else {
     renderCuts();
     refreshRange();
@@ -823,22 +867,30 @@ function refreshSyncControls() {
 
 const hasTrim = trim => trim.start !== 0 || trim.end !== null;
 
-function wouldClipSavedEdit(nextRange, edits = [{ cuts, trim, slow }, ...history]) {
-  const usable = hasUsableOverlap(nextRange);
-  const inside = time => usable && range.start + time >= nextRange.start - timingEpsilon &&
-    range.start + time <= nextRange.end + timingEpsilon;
-  const insideSpan = (start, end) => inside(start) && inside(end);
-  return edits.some(edit =>
-    edit.cuts.some(cut => !inside(cut.time) || range.start + cut.time >= nextRange.end - timingEpsilon) ||
-    (hasTrim(edit.trim) && !insideSpan(edit.trim.start, edit.trim.end ?? replayDuration())) ||
-    (edit.slow && !insideSpan(edit.slow.start, edit.slow.end))
-  );
+function projectEdit(edit, nextRange) {
+  // Redo may still be expressed in a different overlap until it can be applied.
+  const source = edit.offset === undefined ? range : sharedRange(a.duration, b.duration, edit.offset);
+  return projectTimeline(edit, source, nextRange, b.duration);
 }
 
-function applyOffset(nextOffset, referenceTime = null, { manual = true, newClips = false, reverting = false } = {}) {
+function projectHistory(nextRange) {
+  // Current and Undo snapshots share one origin. Reuse each immutable cut
+  // within this alignment only; Redo has its own offset per snapshot.
+  const projectedCuts = new Map();
+  const projected = [];
+  for (const edit of [{ cuts, trim, slow }, ...history]) {
+    const step = projectTimeline(edit, range, nextRange, b.duration, projectedCuts);
+    if (!step) return null;
+    projected.push(step);
+  }
+  return projected;
+}
+
+function applyOffset(nextOffset, referenceTime = null, { manual = true, newClips = false, initial = false, reverting = false } = {}) {
   const nextRange = sharedRange(a.duration, b.duration, nextOffset);
   const rangeChanged = nextRange.start !== range.start || nextRange.end !== range.end;
-  if (rangeChanged && wouldClipSavedEdit(nextRange)) {
+  const projected = rangeChanged ? projectHistory(nextRange) : null;
+  if (rangeChanged && !projected) {
     offsetInput.value = offset.toFixed(3);
     announceSync(editTimingConflict);
     return false;
@@ -852,28 +904,20 @@ function applyOffset(nextOffset, referenceTime = null, { manual = true, newClips
   stop();
   recording = false;
   if (offset !== nextOffset) {
+    // The first automatic match is the starting point, not an autosave on its own.
+    if (!newClips && !initial) alignmentEdited = true;
     if (reverting) alignments.pop();
     else if (!newClips) alignments.push({ offset, manual: manualAlignment });
     exportJob?.abort();
     clearDownload();
   }
-  if (rangeChanged) {
+  if (projected) {
     // Keep every edit on its original Angle 1 source moment, including edits
     // that can be restored with Undo. The untrimmed default follows the overlap.
-    const shift = time => time + (range.start - nextRange.start);
-    const move = time => clamp(shift(time), 0, nextRange.end - nextRange.start);
-    const rebase = (edit, move) => ({
-      cuts: edit.cuts.map(cut => ({ ...cut, time: move(cut.time) })),
-      trim: hasTrim(edit.trim) ? { start: move(edit.trim.start), end: move(edit.trim.end ?? replayDuration()) } : edit.trim,
-      slow: edit.slow && { ...edit.slow, start: move(edit.slow.start), end: move(edit.slow.end) },
-    });
     const selectedIndex = cuts.indexOf(selectedCut);
-    ({ cuts, trim, slow } = rebase({ cuts, trim, slow }, move));
+    ({ cuts, trim, slow } = projected[0]);
     selectedCut = cuts[selectedIndex] ?? null;
-    history = history.map(edit => rebase(edit, move));
-    // Keep out-of-range Redo steps intact. Only the next step can be restored,
-    // and only when its source moments fit again.
-    future = future.map(edit => rebase(edit, shift));
+    history = projected.slice(1);
   }
   manualAlignment = manual;
   offset = nextOffset;
@@ -936,7 +980,16 @@ function restartFollower(target, rate) {
   else resume();
 }
 
+function handleInterruption() {
+  if (!referenceActive || !a.paused || a.ended || a.error || visualSync.active) return false;
+  stop();
+  positionVideos(a.currentTime);
+  return true;
+}
+
 function updatePlayback() {
+  // A frame can run before the browser delivers pause. Don't restart a loop then.
+  if (handleInterruption()) return false;
   if (finishIfAtEnd()) return false;
   const rate = speedAt(a.currentTime);
   if (!a.seeking && !b.seeking) {
@@ -986,6 +1039,7 @@ async function startPlayback(start, selection = null) {
   starting?.abort();
   starting = null;
   cancelAnimationFrame(frame);
+  referenceActive = false;
   if (selection) {
     a.pause();
     b.pause();
@@ -1023,10 +1077,12 @@ async function startPlayback(start, selection = null) {
     }
     if (attempt !== playback) return;
     starting = null;
+    referenceActive = true;
     await a.play();
     if (attempt === playback) tick();
-  } catch {
+  } catch (error) {
     if (attempt !== playback) return;
+    if (error?.name === 'AbortError' && handleInterruption()) return;
     stop();
     announceSync('Playback could not start. Try Play again or choose another clip.');
   } finally {
@@ -1070,24 +1126,38 @@ function finishSourceRequest(request, keepClips = false) {
 
 function sourceError(clip, reason) {
   if (!clip.file) {
-    return reason === 'timeout' ? 'Demo clips took too long to load. Try Load demo again or choose your own clips.'
+    return reason === 'TIMEOUT' ? 'Demo clips took too long to load. Try Load demo again or choose your own clips.'
       : 'Demo clips are missing. Run npm run demo in the project, or choose your own clips.';
   }
-  const number = clip.index + 1;
-  const retained = sources[clip.index]?.ready ? ' Your current clip was kept.' : '';
-  if (reason === 'clock') {
-    return `Angle ${number} could not prepare the clip's timeline. Try re-exporting it as an H.264 MP4 with video and audio starting at zero.${retained}`;
-  }
-  const problem = reason === 'metadata' ? `Angle ${number} needs a playable video file with a known duration.`
-    : reason === 'timeout' ? `Angle ${number} took too long to load.`
-    : `Angle ${number} could not play.`;
-  return `${problem} Try an H.264 MP4.${retained}`;
+  const current = sources[clip.index];
+  const retained = current?.ready ? ' Your current clip was kept.' : '';
+  const recovering = clip.acceptClip || (current?.error && current.file && savingEnabled);
+  const timeline = "could not prepare the clip's timeline.";
+  // Only fixed stage labels leave the decoder. Native errors can contain local paths.
+  const [problem, action] = {
+    'TRACK-GAP': [timeline, 'Use an H.264 MP4 with video and audio starting at zero.'],
+    INSPECT: [timeline, 'Check that the file is fully downloaded.'],
+    SEEK: [timeline, 'Keep this tab open and choose the same original once more.'],
+    METADATA: ['needs a playable video file with a known duration.', 'Check that the full clip plays in Files.'],
+    TIMEOUT: ['took too long to load.', 'Download the file locally and try again.'],
+    DECODE: ['could not play.', 'Try an H.264 MP4.'],
+  }[reason];
+  const advice = recovering && reason !== 'SEEK'
+    ? 'To recover this edit, choose the same original from local storage, not a converted copy.' : action;
+  return `Angle ${clip.index + 1} ${problem} [${reason}] ${advice}${retained}`;
+}
+
+function reconnectsOriginal({ index, file, video }) {
+  const failed = sources[index];
+  return savingEnabled && failed?.error && failed.file && file &&
+    failed.file.name === file.name && failed.file.size === file.size &&
+    failed.file.lastModified === file.lastModified && failed.duration === video.duration;
 }
 
 function confirmReplacement(clips) {
   const losses = [];
   if (interruptedDraft || draftActions().length) losses.push('Unapplied edits will be cleared.');
-  if (visualSync.active || manualAlignment || cuts.length || history.length || hasTrim(trim) || slow) {
+  if (visualSync.active || manualAlignment || alignmentEdited || cuts.length || history.length || hasTrim(trim) || slow) {
     losses.push('Your edit and alignment will be cleared.');
   }
   if (future.length) losses.push('Redo history will be cleared.');
@@ -1129,7 +1199,7 @@ function stageSources(choices) {
     };
     const checkMetadata = () => {
       if (Number.isFinite(video.duration) && video.duration > 0 && video.videoWidth && video.videoHeight) return true;
-      reject('metadata');
+      reject('METADATA');
       return false;
     };
     const checkFrame = () => {
@@ -1143,7 +1213,7 @@ function stageSources(choices) {
         }
         if (video.seeking) return;
         if (Math.abs(video.currentTime - target) > 0.002) {
-          reject('clock');
+          reject('SEEK');
           return;
         }
         clip.clockProbes.shift();
@@ -1154,18 +1224,20 @@ function stageSources(choices) {
         // Firefox can deliver another media event inside the native confirmation.
         if (request.deciding) return;
         request.deciding = true;
-        const accepted = confirmReplacement(clips);
+        const reconnect = clips.length === 1 && reconnectsOriginal(clip);
+        const accepted = reconnect || confirmReplacement(clips);
         if (signal.aborted) return;
-        if (!accepted) {
+        // Another tab can save a competing pair during the confirmation.
+        if (!accepted || (clip.acceptClip && !clip.acceptClip(clips))) {
           finishSourceRequest(request);
           refreshStatus();
           return;
         }
         finishSourceRequest(request, true);
-        commitSources(clips);
+        commitSources(clips, reconnect);
       }
     };
-    clip.timeout = setTimeout(() => reject('timeout'), sourceLoadTimeout);
+    clip.timeout = setTimeout(() => reject('TIMEOUT'), sourceLoadTimeout);
     video.addEventListener('loadedmetadata', () => {
       if (!checkMetadata() || clip.probeStart === undefined) return;
       // Metadata preload may not deliver a first frame until a seek is requested.
@@ -1175,7 +1247,7 @@ function stageSources(choices) {
     }, { signal });
     video.addEventListener('loadeddata', checkFrame, { signal });
     video.addEventListener('canplay', checkFrame, { signal });
-    video.addEventListener('error', () => reject(), { signal });
+    video.addEventListener('error', () => reject('DECODE'), { signal });
     const load = async () => {
       try {
         if (clip.file) {
@@ -1187,7 +1259,7 @@ function stageSources(choices) {
           // the clip is committed. Keep the current edit for known unsafe gaps.
           const webkit = /AppleWebKit\//.test(navigator.userAgent) && !/\b(?:Chrome|Chromium)\//.test(navigator.userAgent);
           if (webkit && (audioStart > 0.002 || videoStart > frameDuration)) {
-            reject('clock');
+            reject('TRACK-GAP');
             return;
           }
           if (file !== clip.file) {
@@ -1212,7 +1284,7 @@ function stageSources(choices) {
         video.src = clip.url;
         video.load();
       } catch {
-        reject('clock');
+        reject('INSPECT');
       }
     };
     void load();
@@ -1242,7 +1314,7 @@ async function checkEncoder() {
 function restoreProject(edit) {
   // Restore the original alignment first; cuts and drafts are overlap-relative.
   applyOffset(edit.offset, null, { manual: edit.manual, newClips: true });
-  ({ cuts, trim, slow } = edit);
+  ({ cuts, trim, slow, history, future, alignments, alignmentEdited } = edit);
   exportShape.value = edit.shape;
   silentExport.checked = edit.silent;
   selectedCut = edit.drafts.cut ? cuts[edit.drafts.index] : null;
@@ -1253,11 +1325,12 @@ function restoreProject(edit) {
   if (drafts.slow) [slowStart.value, slowEnd.value, slowRate.value] = drafts.slow;
   if (drafts.cut) [cutTime.value, cutAngle.value] = drafts.cut;
   refreshEdit();
-  announceSync('Saved alignment restored.');
+  announceSync(hasOverlap() ? 'Saved alignment restored.' : 'Saved alignment restored. This offset leaves no shared playback time.');
 }
 
-function commitSources(clips) {
-  alignments.length = 0;
+function resetProject() {
+  alignments = [];
+  alignmentEdited = false;
   savingEnabled = false;
   interruptedDraft = '';
   manualAlignment = false;
@@ -1275,6 +1348,10 @@ function commitSources(clips) {
   announceRange('');
   announceSlow('');
   recording = previewing = false;
+}
+
+function commitSources(clips, reconnect) {
+  if (!reconnect) resetProject();
   for (const { index, name, url, file, video, audioStartsLate, hasAudio } of clips) {
     const previous = sources[index];
     const oldVideo = videos[index];
@@ -1286,7 +1363,7 @@ function commitSources(clips) {
     unloadClip(oldVideo, previous);
     videos[index] = video;
     [a, b] = videos;
-    const source = { url, file, index, audioStartsLate, hasAudio, controller: new AbortController(), ready: true };
+    const source = { url, file, index, duration: video.duration, audioStartsLate, hasAudio, controller: new AbortController(), ready: true };
     sources[index] = source;
     const angle = angles[index];
     const canvas = angle.querySelector('canvas');
@@ -1296,10 +1373,26 @@ function commitSources(clips) {
     drawThumbnail(index);
   }
   credit.hidden = !sources.some(source => source && !source.file);
+  const durations = videos.map(video => video.duration);
 
-  if (clipsReady()) {
+  if (reconnect) {
+    // Reopening the same pair normally means start over. A decoder retry
+    // instead keeps the live timeline, including changes that couldn't save.
+    if (clipsReady()) {
+      interruptedDraft = '';
+      const time = clips[0].index === 0 ? b.currentTime + offset : a.currentTime;
+      updateWaves(sources, range, offset);
+      refresh({ reconnected: true });
+      seek(clamp(time, range.start, range.end));
+      if (!analysisLimit()) readWaves();
+      announceSync('Original clip reconnected. Your edit and alignment are still here.');
+    } else {
+      refresh({ playbackFailed: true });
+      announceSync(sources.find(source => source?.error).error);
+    }
+  } else if (clipsReady()) {
     get('aside').append(get('#recovery'));
-    const edit = recovery.open(sources, videos.map(video => video.duration));
+    const edit = recovery.open(sources, durations);
     if (edit) restoreProject(edit);
     else {
       exportShape.value = 'landscape';
@@ -1312,12 +1405,13 @@ function commitSources(clips) {
     if (edit) {
       // Decode only for visualization; a fresh sync must not overwrite the save.
       if (!analysisLimit()) readWaves();
-    } else align({ offerAlignment: true });
+    } else align({ initial: true });
   } else {
     refresh();
     const activeError = sources.find(source => source?.error)?.error;
-    announceSync(activeError ?? (sourceErrors.some(Boolean) ? '' : 'Choose the other angle to sync this clip.'));
+    announceSync(activeError ?? missingAngleHint);
   }
+  recovery.relink(sources, durations);
 }
 
 function bindClip(video, source) {
@@ -1353,8 +1447,10 @@ function bindClip(video, source) {
     const drafts = draftActions({ details: true });
     if (drafts.length) interruptedDraft = `Unapplied edits before playback stopped: ${drafts.join(' · ')}.`;
     source.ready = false;
+    sourceErrors[index] = '';
     updateWaves(sources, range, offset);
-    source.error = `Angle ${index + 1} stopped playing. Choose a replacement clip or reload the demo.`;
+    source.error = `Angle ${index + 1} stopped playing. [PLAYBACK] ` + (source.file && savingEnabled
+      ? 'Choose the same original clip to keep your edit.' : 'Choose a replacement clip or reload the demo.');
     visualSync.close();
     stop();
     recording = false;
@@ -1363,8 +1459,10 @@ function bindClip(video, source) {
     if (!download.hidden && !exportJob) announceExport('Previous MP4 still available.');
     refresh({ playbackFailed: true });
     announceSync(source.error);
+    recovery.relink(sources, videos.map(video => video.duration));
   }, { signal });
   if (index === 0) {
+    video.addEventListener('pause', handleInterruption, { signal });
     video.addEventListener('ended', finishIfAtEnd, { signal });
     video.addEventListener('timeupdate', () => {
       // Media events continue when a background tab stops getting animation frames.
@@ -1443,10 +1541,10 @@ function analysisLimit() {
   }
 }
 
-async function align({ offerAlignment = false } = {}) {
+async function align({ initial = false } = {}) {
   if (!clipsReady() || operation || visualSync.active) return;
   const limit = analysisLimit();
-  if (limit) return announceSync(limit, { offerAlignment });
+  if (limit) return announceSync(limit, { offerAlignment: initial });
 
   stop();
   recording = false;
@@ -1461,14 +1559,14 @@ async function align({ offerAlignment = false } = {}) {
     const result = await matchInWorker(samples, signal);
     if (signal.aborted) return;
     if (result.matched) {
-      if (applyOffset(result.offset, null, { manual: false })) {
+      if (applyOffset(result.offset, null, { manual: false, initial })) {
         announceSync(`Audio matched. Both angles share ${(range.end - range.start).toFixed(1)} seconds.`);
       }
     } else {
-      announceSync('No clear audio match. Align visually or enter an offset.', { offerAlignment });
+      announceSync('No clear audio match. Align visually or enter an offset.', { offerAlignment: initial });
     }
   } catch {
-    if (!signal.aborted) announceSync('Could not read both audio tracks. Align visually or enter an offset.', { offerAlignment });
+    if (!signal.aborted) announceSync('Could not read both audio tracks. Align visually or enter an offset.', { offerAlignment: initial });
   } finally {
     if (operation === current) {
       operation = null;
@@ -1496,8 +1594,8 @@ const visualSync = bindVisualSync({
     if (!hasUsableOverlap(nextRange)) {
       return { canApply: false, message: 'These samples leave no usable shared playback. Pick another moment in both clips.' };
     }
-    if (wouldClipSavedEdit(nextRange)) return { canApply: false, message: editTimingConflict };
-    const warning = wouldClipSavedEdit(nextRange, future) ? ' Some Redo steps need a wider overlap.' : '';
+    if (!projectHistory(nextRange)) return { canApply: false, message: editTimingConflict };
+    const warning = future.some(edit => !projectEdit(edit, nextRange)) ? ' Some Redo steps need a wider overlap.' : '';
     return { canApply: true, message: `Overlap after alignment: ${formatTime(duration, 3)} · Offset: ${nextOffset.toFixed(3)} s.${warning}` };
   },
   onApply(nextOffset, referenceTime) {
@@ -1511,7 +1609,7 @@ const visualSync = bindVisualSync({
 });
 
 angles.forEach((angle, index) => {
-  pickers[index].addEventListener('click', () => angle.querySelector('input').click());
+  pickers[index].addEventListener('click', () => chooseClip(index));
   angle.querySelector('.cut').addEventListener('click', () => chooseAngle(index));
   angle.querySelector('input').addEventListener('change', event => {
     const file = event.currentTarget.files[0];
@@ -1520,12 +1618,7 @@ angles.forEach((angle, index) => {
   });
 });
 
-demo.addEventListener('click', () => {
-  stageSources([
-    { index: 0, name: 'Stage view', url: `${import.meta.env.BASE_URL}demo/camera-a.mp4` },
-    { index: 1, name: 'Crowd view', url: `${import.meta.env.BASE_URL}demo/camera-b.mp4` },
-  ]);
-});
+demo.addEventListener('click', () => stageSources(demoClips));
 sync.addEventListener('click', () => align());
 play.addEventListener('click', togglePlay);
 // The exported slow section stretches the original audio, including its pitch.
@@ -1563,7 +1656,8 @@ undo.addEventListener('click', () => restoreEdit(history, future));
 redo.addEventListener('click', () => restoreEdit(future, history));
 
 function restoreEdit(from, to) {
-  const previous = from.at(-1);
+  const previous = from === future ? projectEdit(from.at(-1), range) : from.at(-1);
+  if (!previous) return;
   // Realignment can recreate equivalent snapshots with new object identities.
   const rangeChanged = trim.start !== previous.trim.start || trim.end !== previous.trim.end;
   const speedChanged = slow?.start !== previous.slow?.start || slow?.end !== previous.slow?.end ||
@@ -1576,21 +1670,27 @@ function restoreEdit(from, to) {
   if (speedChanged && hasSlowDraft() && !window.confirm(`${action} the speed change? This discards the unapplied slow motion settings. Cancel to keep editing.`)) return;
 
   from.pop();
-  to.push({ cuts, trim, slow });
+  to.push(to === future ? { cuts, trim, slow, offset } : { cuts, trim, slow });
   if (rangePlayback || speedChanged) stop();
   clearDownload();
-  if (cutsChanged) {
+  const cutAnchorsChanged = !cutsChanged && cuts.some((cut, i) => {
+    const restored = previous.cuts[i].anchor;
+    return cut.anchor?.origin !== restored?.origin || cut.anchor?.time !== restored?.time;
+  });
+  if (cutsChanged || cutAnchorsChanged) {
+    const selection = cutsChanged ? -1 : cuts.indexOf(selectedCut);
+    const draft = selection >= 0 && [cutTime.value, cutAngle.value];
     cuts = previous.cuts;
-    selectedCut = null;
+    selectedCut = cuts[selection] ?? null;
     renderCuts();
+    if (draft) [cutTime.value, cutAngle.value] = draft;
   }
+  ({ trim, slow } = previous);
   if (rangeChanged) {
-    trim = previous.trim;
     announceRange('');
     refreshRange();
   }
   if (speedChanged || (rangeChanged && !slow && !hasSlowDraft())) {
-    slow = previous.slow;
     announceSlow('');
     refreshSlow();
     refreshRangeDuration();
@@ -1652,13 +1752,14 @@ useRange.addEventListener('click', () => {
 });
 slowForm.addEventListener('submit', event => {
   event.preventDefault();
-  const start = slowStart.valueAsNumber;
-  const end = slowEnd.valueAsNumber;
   const exact = (value, saved, selected) => [saved, selected].find(time =>
     time !== undefined && Number(time.toFixed(3)) === value) ?? value;
+  const start = exact(slowStart.valueAsNumber, slow?.start, trim.start);
+  const end = exact(slowEnd.valueAsNumber, slow?.end, trimEnd());
   setSlow({
-    start: exact(start, slow?.start, trim.start),
-    end: exact(end, slow?.end, trimEnd()),
+    start, end,
+    startAnchor: start === slow?.start ? slow.startAnchor : start === trim.start ? trim.startAnchor : undefined,
+    endAnchor: end === slow?.end ? slow.endAnchor : end === trimEnd() ? trim.endAnchor : undefined,
     rate: Number(slowRate.value),
   });
 });

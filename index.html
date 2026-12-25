@@ -18,8 +18,26 @@
         <p>Line up two recordings by sound or by sight. Switch cameras without losing your place.</p>
       </div>
 
+      <section id="relink" aria-labelledby="relink-heading" hidden>
+        <div class="relink-heading">
+          <h2 id="relink-heading">Resume a saved edit</h2>
+          <button id="hide-relink" type="button" aria-label="Hide recovery">Hide</button>
+        </div>
+        <p id="relink-message" role="status"></p>
+        <ul id="relink-pairs" aria-label="Saved clip pairs"></ul>
+        <template id="relink-clip">
+          <li class="relink-clip">
+            <div class="relink-identity">
+              <div class="relink-angle"><strong></strong><span class="relink-match" hidden></span></div>
+              <bdi></bdi>
+            </div>
+            <button type="button" hidden></button>
+          </li>
+        </template>
+      </section>
       <div id="recovery" hidden>
         <span id="save-state" aria-live="polite"></span>
+        <button id="retry-save" type="button" hidden>Retry save</button>
         <button id="forget-edit" type="button" hidden>Forget saved edit</button>
       </div>
       <section class="editor" aria-label="Replay editor">
