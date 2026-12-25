@@ -46,10 +46,26 @@ video { width: 100%; height: 100%; object-fit: contain; position: absolute; inse
   .viewer .transport > button { overflow-wrap: anywhere; padding-inline: 4px; min-height: 44px; }
 }
 .timeline-track { min-width: 0; grid-column: 1 / -1; }
+#relink { padding: 12px 14px; margin-bottom: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-size: .85rem; }
+.relink-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
+.relink-heading h2 { margin: 0; font-size: 1rem; }
+#relink button { min-height: 44px; }
+#hide-relink { min-width: 44px; background: transparent; color: var(--quiet); }
+#relink-message { margin: 4px 0 10px; color: var(--quiet); line-height: 1.4; }
+#relink-pairs, .relink-clips { margin: 0; padding: 0; list-style: none; }
+#relink-pairs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 8px; }
+.relink-pair { min-width: 0; background: var(--wave-bed); border: 1px solid var(--line); border-radius: 5px; }
+.relink-pair > button { margin: 0 8px 8px; }
+.relink-clip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 8px; min-height: 48px; }
+.relink-clip + .relink-clip { border-top: 1px solid var(--line); }
+.relink-identity { flex: 1 1 9rem; min-width: 0; }
+.relink-angle { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: .75rem; color: var(--quiet); }
+.relink-identity bdi { display: block; overflow-wrap: anywhere; }
+.relink-clip[data-mismatch] .relink-match { color: var(--signal); }
 #recovery { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; justify-content: space-between; margin-bottom: 12px; font-size: .85rem; color: var(--quiet); }
 #save-state { flex: 1 1 230px; overflow-wrap: anywhere; }
 aside #recovery { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
-#forget-edit { min-height: 44px; font-size: inherit; }
+#recovery button { min-height: 44px; font-size: inherit; }
 .scrubber { position: relative; }
 #waves { position: absolute; inset: 0 8px; background: var(--wave-bed); pointer-events: none; color: var(--speed); }
 #waves canvas { width: 100%; height: 100%; display: block; }

@@ -144,5 +144,7 @@ test('an incompatible Redo is available again after undoing alignment and the ed
   await expect(reopened.locator('#status')).toContainText('Saved alignment restored');
   await expect(reopened.locator('#offset')).toHaveValue('1.000');
   await expect(reopened.locator('#cut-list')).toContainText('0:01.0');
-  await expect(reopened.locator('#undo-alignment')).toBeHidden();
+  await reopened.click('#undo-alignment');
+  await expect(reopened.locator('#offset')).toHaveValue('0.500');
+  await expect(reopened.locator('#cut-list')).toContainText('0:01.5');
 });
